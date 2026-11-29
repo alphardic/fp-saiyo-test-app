@@ -32,7 +32,23 @@ interface VideoState {
   status: string;
   durationSec: number;
   link: string;
+  customThumbnail?: boolean;
 }
+
+/** 時間のかかる処理の間、スマホの画面が消えないようにする(消えると処理が止まるため) */
+async function keepScreenOn(): Promise<() => void> {
+  try {
+    const nav = navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } };
+    const lock = await nav.wakeLock?.request("screen");
+    return () => {
+      lock?.release().catch(() => undefined);
+    };
+  } catch {
+    return () => undefined;
+  }
+}
+
+const LONG_TASKS = new Set(["upload", "transcribe", "test"]);
 
 interface Curriculum {
   id: string;
@@ -200,11 +216,13 @@ function VideoNewPageInner() {
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
     setMessage(null);
+    const release = LONG_TASKS.has(key) ? await keepScreenOn() : () => undefined;
     try {
       await fn();
     } catch (e) {
       setMessage({ type: "error", text: (e as Error).message });
     } finally {
+      release();
       setBusy(null);
     }
   }
@@ -355,38 +373,58 @@ function VideoNewPageInner() {
   }
 
   // ---- 5. テスト
-  async function generateTest() {
+  /**
+   * fresh: 知識ポイントから作り直す / resume: 問題がまだの知識ポイントだけ作る(途中で止まったときの続き)
+   */
+  async function generateTest(mode: "fresh" | "resume") {
     if (!courseId || !detail) return;
     if (
+      mode === "fresh" &&
       detail.course.outline.length > 0 &&
-      !confirm("すでに知識ポイントがあります。作り直すと、今ある問題は消えます。作り直しますか？")
+      !confirm("知識ポイントから作り直します。今ある問題はすべて消えます。作り直しますか？")
     ) {
       return;
     }
     await run("test", async () => {
-      setGenProgress({ done: 0, total: 0, label: "知識ポイントを考えています" });
-      const proposal = await api(`/api/training/authoring/courses/${courseId}/outline`, {
-        method: "POST",
-        json: { pointCount },
-      });
-      await api(`/api/training/authoring/courses/${courseId}`, { method: "PATCH", json: { outline: proposal.points } });
-      const current = await loadCourse(courseId);
+      let current = detail;
+      if (mode === "fresh") {
+        setGenProgress({ done: 0, total: 0, label: "知識ポイントを考えています" });
+        const proposal = await api(`/api/training/authoring/courses/${courseId}/outline`, {
+          method: "POST",
+          json: { pointCount },
+        });
+        await api(`/api/training/authoring/courses/${courseId}`, { method: "PATCH", json: { outline: proposal.points } });
+        current = await loadCourse(courseId);
+      }
       const points = current.course.outline;
-      for (let i = 0; i < points.length; i++) {
-        setGenProgress({ done: i, total: points.length, label: points[i].label });
-        await api(`/api/training/authoring/courses/${courseId}/points/${points[i].key}/generate`, {
+      const todo = points.filter((p) => !current.questions.some((q) => q.group_key === p.key));
+      for (let i = 0; i < todo.length; i++) {
+        setGenProgress({ done: points.length - todo.length + i, total: points.length, label: todo[i].label });
+        await api(`/api/training/authoring/courses/${courseId}/points/${todo[i].key}/generate`, {
           method: "POST",
           json: {},
         });
+        await loadCourse(courseId);
       }
       setGenProgress(null);
       await loadCourse(courseId);
-      setMessage({ type: "success", text: `テストができました(知識ポイント${points.length}個)。` });
+      setMessage({ type: "success", text: `テストができました(知識ポイント${points.length}個)。次は手順6で問題を確認して配布します。` });
     });
     setGenProgress(null);
   }
 
-  // ---- 6. カリキュラム
+  // ---- 6. 配布
+  async function publish() {
+    if (!courseId) return;
+    if (!confirm("配布を始めると、このテストは編集できなくなります。配布しますか？")) return;
+    await run("publish", async () => {
+      await api(`/api/training/authoring/courses/${courseId}/publish`, { method: "POST" });
+      await loadCourse(courseId);
+      setMessage({ type: "success", text: "配布を始めました。最後に手順7でカリキュラムに入れてください。" });
+    });
+  }
+
+  // ---- 7. カリキュラム
   async function addToCurriculum() {
     if (!courseId) return;
     await run("curriculum", async () => {
@@ -416,18 +454,66 @@ function VideoNewPageInner() {
   const testDone = !!detail && detail.course.outline.length > 0 && pointsWithQuestions === detail.course.outline.length;
   const inCurricula = curricula.filter((c) => c.items.some((i) => i.courseId === courseId));
   const disabled = busy !== null;
+  const published = detail?.course.status === "active";
+  const locked = published; // 配布中のテストは編集できない
+  const remainingPoints = detail ? detail.course.outline.length - pointsWithQuestions : 0;
+
+  // 各手順が済んだか。開き直しても分かるよう、保存された内容と Vimeo の状態から判断する
+  const steps: { n: number; title: string; done: boolean }[] = [
+    { n: 1, title: "動画をアップロード", done: !!courseId },
+    { n: 2, title: "動画の内容をAIに渡す", done: !!notes.trim() },
+    { n: 3, title: "タイトル・説明文", done: !!detail?.course.description },
+    { n: 4, title: "サムネイル", done: thumbSaved || !!video?.customThumbnail },
+    { n: 5, title: "テストを作る", done: testDone },
+    { n: 6, title: "問題を確認して配布", done: published },
+    { n: 7, title: "カリキュラムに入れる", done: inCurricula.length > 0 },
+  ];
+  const nextStep = steps.find((st) => !st.done) ?? null;
+  const goTo = (n: number) =>
+    document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (
     <main className="page page-wide">
       <div className="page-header">
         <h1>研修動画から研修を作る</h1>
         <p>
-          動画をアップロードすると、Vimeo への登録、タイトル・説明文・サムネイルの作成、テストの作成、カリキュラムへの追加までを順番に進めます。
+          この画面だけで、動画のアップロードから配布・カリキュラムへの追加まで、上から順に7つの手順で進めます。途中で閉じても、ポータルのトップの「動画の手順を続ける」から続きに戻れます。
           <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
             ポータルのトップへ戻る
           </a>
         </p>
       </div>
+
+      {courseId && detail && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <p style={{ fontWeight: 700, marginTop: 0, marginBottom: 8 }}>進み具合</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+            {steps.map((st) => (
+              <button
+                key={st.n}
+                type="button"
+                onClick={() => goTo(st.n)}
+                className="btn btn-outline btn-sm"
+                style={{
+                  borderColor: st.done ? "var(--color-success, #1a7f37)" : nextStep?.n === st.n ? "#e53935" : undefined,
+                  color: st.done ? "var(--color-success, #1a7f37)" : undefined,
+                }}
+              >
+                {st.done ? "✅" : nextStep?.n === st.n ? "👉" : "⬜"} {st.n}. {st.title}
+              </button>
+            ))}
+          </div>
+          {nextStep ? (
+            <button type="button" className="btn btn-primary" onClick={() => goTo(nextStep.n)}>
+              次にやること: {nextStep.n}. {nextStep.title} へ移動
+            </button>
+          ) : (
+            <p style={{ margin: 0, color: "var(--color-success, #1a7f37)", fontWeight: 600 }}>
+              🎉 すべて済みました。カリキュラムの受講者の招待は、管理画面の「研修」→「カリキュラム」から行います。
+            </p>
+          )}
+        </div>
+      )}
 
       {message && (
         <div className={`alert ${message.type === "error" ? "alert-error" : message.type === "success" ? "alert-success" : "alert-info"}`}>
@@ -443,7 +529,7 @@ function VideoNewPageInner() {
       )}
 
       {/* 1. アップロード */}
-      <div className="section">
+      <div className="section" id="step-1">
         <StepTitle n={1} title="動画をアップロードする" done={!!courseId} />
         <div className="card">
           {courseId ? (
@@ -503,7 +589,7 @@ function VideoNewPageInner() {
       {courseId && detail && (
         <>
           {/* 2. 文字起こし */}
-          <div className="section">
+          <div className="section" id="step-2">
             <StepTitle n={2} title="動画の音声を文字起こしする" done={notes.includes("## 動画の文字起こし")} />
             <div className="card">
               <p className="text-muted" style={{ fontSize: 13 }}>
@@ -587,7 +673,7 @@ function VideoNewPageInner() {
           </div>
 
           {/* 3. タイトル・説明 */}
-          <div className="section">
+          <div className="section" id="step-3">
             <StepTitle n={3} title="AIがタイトルと説明文を作る" />
             <div className="card">
               <button className="btn btn-primary" onClick={generatePackage} disabled={disabled || !notes.trim()}>
@@ -612,8 +698,8 @@ function VideoNewPageInner() {
           </div>
 
           {/* 4. サムネイル */}
-          <div className="section">
-            <StepTitle n={4} title="サムネイルを作る" done={thumbSaved} />
+          <div className="section" id="step-4">
+            <StepTitle n={4} title="サムネイルを作る" done={thumbSaved || !!video?.customThumbnail} />
             <div className="card">
               <p className="text-muted" style={{ fontSize: 13 }}>
                 手順3の「AIで作る」で、サムネイルの文言もAIが作ります。文言を直すと、その場で画像が変わります。
@@ -673,51 +759,103 @@ function VideoNewPageInner() {
           </div>
 
           {/* 5. テスト */}
-          <div className="section">
+          <div className="section" id="step-5">
             <StepTitle n={5} title="AIがテストを作る" done={testDone} />
             <div className="card">
               <p className="text-muted" style={{ fontSize: 13 }}>
-                読み込んだ内容から、AIが知識ポイントを決めて、ポイントごとに問題を作ります。受講者は動画を最後まで見てからテストを受けます。
+                読み込んだ内容から、AIが知識ポイントを決めて、ポイントごとに問題を作ります。1ポイントに30秒〜1分かかります。作成中はこの画面を開いたままにしてください。
               </p>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <label style={{ fontSize: 14 }}>
-                  知識ポイントの数:
-                  <select
-                    value={pointCount}
-                    onChange={(e) => setPointCount(Number(e.target.value))}
-                    disabled={disabled}
-                    style={{ marginLeft: 8, width: "auto" }}
+              {locked ? (
+                <p style={{ margin: 0 }}>配布中のため変更できません(知識ポイント {detail.course.outline.length}個・問題 {questionCount}問)。</p>
+              ) : detail.course.outline.length > 0 && remainingPoints > 0 ? (
+                <>
+                  <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                    問題の作成が途中で止まっています({pointsWithQuestions} / {detail.course.outline.length} ポイント済み)。続きから作れます。
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button className="btn btn-primary" onClick={() => generateTest("resume")} disabled={disabled}>
+                      {busy === "test" ? "作成中..." : `残り${remainingPoints}ポイントの問題を作る`}
+                    </button>
+                    <button className="btn btn-outline btn-sm" onClick={() => generateTest("fresh")} disabled={disabled}>
+                      知識ポイントから作り直す
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <label style={{ fontSize: 14 }}>
+                    知識ポイントの数:
+                    <select
+                      value={pointCount}
+                      onChange={(e) => setPointCount(Number(e.target.value))}
+                      disabled={disabled}
+                      style={{ marginLeft: 8, width: "auto" }}
+                    >
+                      {[5, 8, 10, 12, 15, 20].map((n) => (
+                        <option key={n} value={n}>
+                          {n}個前後
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className={`btn ${testDone ? "btn-outline btn-sm" : "btn-primary"}`}
+                    onClick={() => generateTest("fresh")}
+                    disabled={disabled || !notes.trim()}
                   >
-                    {[5, 8, 10, 12, 15, 20].map((n) => (
-                      <option key={n} value={n}>
-                        {n}個前後
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button className="btn btn-primary" onClick={generateTest} disabled={disabled || !notes.trim()}>
-                  {busy === "test" ? "作成中..." : detail.course.outline.length > 0 ? "テストを作り直す" : "AIでテストを作る"}
-                </button>
-              </div>
-              {detail.course.outline.length > 0 && (
+                    {busy === "test" ? "作成中..." : testDone ? "知識ポイントから作り直す" : "AIでテストを作る"}
+                  </button>
+                </div>
+              )}
+              {testDone && (
                 <p style={{ marginTop: 12, marginBottom: 0 }}>
-                  知識ポイント {detail.course.outline.length}個・問題 {questionCount}問
-                  {!testDone && "(問題がまだのポイントがあります)"}
-                  <a href={`/training/portal/course/${courseId}?step=questions`} style={{ marginLeft: 8 }}>
-                    問題を確認・修正する
-                  </a>
+                  ✅ 知識ポイント {detail.course.outline.length}個・問題 {questionCount}問ができています。次は手順6へ。
                 </p>
               )}
             </div>
           </div>
 
-          {/* 6. カリキュラム */}
-          <div className="section">
-            <StepTitle n={6} title="カリキュラムに入れる" done={inCurricula.length > 0} />
+          {/* 6. 確認・配布 */}
+          <div className="section" id="step-6">
+            <StepTitle n={6} title="問題を確認して配布する" done={published} />
+            <div className="card">
+              {published ? (
+                <p style={{ margin: 0 }}>✅ 配布中です。受講者は動画を最後まで見てからテストを受けます。</p>
+              ) : !testDone ? (
+                <p className="text-muted" style={{ margin: 0 }}>先に手順5でテストを作ってください。</p>
+              ) : (
+                <>
+                  <ol style={{ paddingLeft: 20, marginTop: 0 }}>
+                    <li style={{ marginBottom: 8 }}>
+                      問題を見て、気になるところがあれば直す(任意)
+                      <br />
+                      <a
+                        className="btn btn-outline btn-sm"
+                        style={{ marginTop: 6 }}
+                        href={`/training/portal/course/${courseId}?step=questions`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        問題を見る・直す(別のタブで開きます)
+                      </a>
+                    </li>
+                    <li>よければ配布を始める(配布後は編集できません)</li>
+                  </ol>
+                  <button className="btn btn-primary" onClick={publish} disabled={disabled}>
+                    {busy === "publish" ? "配布しています..." : "配布を始める"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 7. カリキュラム */}
+          <div className="section" id="step-7">
+            <StepTitle n={7} title="カリキュラムに入れる" done={inCurricula.length > 0} />
             <div className="card">
               {inCurricula.length > 0 && (
                 <p style={{ marginTop: 0 }}>
-                  入っているカリキュラム: {inCurricula.map((c) => `「${c.name}」`).join("、")}
+                  ✅ 入っているカリキュラム: {inCurricula.map((c) => `「${c.name}」`).join("、")}
                 </p>
               )}
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -745,21 +883,8 @@ function VideoNewPageInner() {
                 </button>
               </div>
               <p className="text-muted" style={{ fontSize: 13, marginTop: 12, marginBottom: 0 }}>
-                並び順の変更は <a href="/training/portal/curricula">カリキュラムの管理</a> でできます。
+                受講者に表示されるのは配布中のテストだけです。並び順の変更は <a href="/training/portal/curricula">カリキュラムの管理</a> でできます。
               </p>
-            </div>
-          </div>
-
-          {/* 仕上げ */}
-          <div className="section">
-            <div className="card">
-              <p style={{ fontWeight: 600, marginTop: 0 }}>仕上げ</p>
-              <p className="text-muted" style={{ fontSize: 13 }}>
-                問題を確認したら、テストの「確認・配布」から配布を始めてください。配布中のテストだけが、カリキュラムの受講者に表示されます。
-              </p>
-              <a className="btn btn-primary" href={`/training/portal/course/${courseId}?step=publish`}>
-                確認・配布の画面へ
-              </a>
             </div>
           </div>
         </>

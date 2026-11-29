@@ -90,13 +90,25 @@ export interface VideoState {
   transcode: string | null;
   durationSec: number;
   link: string;
+  /** アプリなどから独自のサムネイルを設定済みか(Vimeo が自動で作ったものなら false) */
+  customThumbnail: boolean;
 }
 
 export async function getVideoState(uri: string): Promise<VideoState> {
-  const v = await vimeo<{ status: string; transcode?: { status: string }; duration: number; link: string }>(
-    `${uri}?fields=status,transcode.status,duration,link`
-  );
-  return { status: v.status, transcode: v.transcode?.status ?? null, durationSec: v.duration ?? 0, link: v.link };
+  const v = await vimeo<{
+    status: string;
+    transcode?: { status: string };
+    duration: number;
+    link: string;
+    pictures?: { type?: string };
+  }>(`${uri}?fields=status,transcode.status,duration,link,pictures.type`);
+  return {
+    status: v.status,
+    transcode: v.transcode?.status ?? null,
+    durationSec: v.duration ?? 0,
+    link: v.link,
+    customThumbnail: v.pictures?.type === "custom",
+  };
 }
 
 export async function updateVideoText(uri: string, name: string, description: string): Promise<void> {

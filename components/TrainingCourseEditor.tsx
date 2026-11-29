@@ -25,6 +25,8 @@ interface Course {
   published_at: string | null;
   /** 研修動画(Vimeoのプレーヤーの URL)。未設定なら null */
   video_url?: string | null;
+  /** アプリからアップロードした動画のテストなら Vimeo の uri */
+  vimeo_uri?: string | null;
 }
 
 interface Question {
@@ -524,6 +526,17 @@ ${portalUrl}
           {viewer === "reviewer" ? " ／ あなたは確認を頼まれています" : ""}
         </p>
       </div>
+
+      {course.vimeo_uri && viewer === "owner" && props.basePath.startsWith("/training/portal/") && (
+        <div className="alert alert-info" style={{ marginBottom: 16 }}>
+          このテストは「研修動画から研修を作る」画面で作っています。この画面では問題を見たり直したりできます。直し終わったら、元の画面に戻って配布・カリキュラムへの追加を進めてください。
+          <div style={{ marginTop: 8 }}>
+            <a href={`/training/portal/video-new?courseId=${course.id}`} className="btn btn-primary btn-sm">
+              ← 研修動画から研修を作る画面に戻る
+            </a>
+          </div>
+        </div>
+      )}
 
       {detail.isOwnCourseAsAdmin && (
         <div className="alert alert-info" style={{ marginBottom: 16 }}>
