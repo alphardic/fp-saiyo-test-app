@@ -767,6 +767,10 @@ function VideoNewPageInner() {
               </p>
               {locked ? (
                 <p style={{ margin: 0 }}>配布中のため変更できません(知識ポイント {detail.course.outline.length}個・問題 {questionCount}問)。</p>
+              ) : busy === "test" ? (
+                <p style={{ margin: 0 }}>
+                  ⏳ テストを作っています({pointsWithQuestions} / {detail.course.outline.length || "?"} ポイント済み)。終わるまでこの画面を開いたままにしてください。
+                </p>
               ) : detail.course.outline.length > 0 && remainingPoints > 0 ? (
                 <>
                   <div className="alert alert-info" style={{ marginBottom: 12 }}>
