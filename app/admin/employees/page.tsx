@@ -4,6 +4,14 @@ import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { formatMbti } from "@/lib/mbti";
 import { STRENGTHS_DOMAINS } from "@/lib/strengths";
+import {
+  BirthdateInput,
+  EditSheet,
+  Field,
+  FieldErrors,
+  MisplacedDateHint,
+  focusFirstError,
+} from "@/components/AdminFormKit";
 
 interface EmployeeRow {
   id: string;
@@ -140,6 +148,7 @@ export default function EmployeesPage() {
   const [strengths, setStrengths] = useState<string[]>(["", "", "", "", ""]);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [addErrors, setAddErrors] = useState<FieldErrors>({});
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -152,6 +161,8 @@ export default function EmployeesPage() {
   const [editNotes, setEditNotes] = useState("");
   const [editStrengths, setEditStrengths] = useState<string[]>(["", "", "", "", ""]);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editErrors, setEditErrors] = useState<FieldErrors>({});
+  const [editFormError, setEditFormError] = useState<string | null>(null);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -266,16 +277,18 @@ export default function EmployeesPage() {
 
   async function handleAdd() {
     setAddError(null);
-    if (!name.trim()) {
-      setAddError("氏名を入力してください。");
-      return;
-    }
-    if (!mbti) {
-      setAddError("MBTIを選択してください(総合レポートの相性診断に必要です)。");
-      return;
-    }
-    if (!birthdate) {
-      setAddError("生年月日を入力してください(占いの計算に必要です)。");
+    const errs: FieldErrors = {};
+    if (!name.trim()) errs.name = "氏名を入力してください。";
+    if (!birthdate) errs.birthdate = "生年月日を選んでください(占いの計算に必要です)。";
+    if (!mbti) errs.mbti = "MBTIを選んでください(総合レポートの相性診断に必要です)。";
+    setAddErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setAddError("赤くなっている欄を入力してください。");
+      focusFirstError(errs, [
+        { key: "name", id: "emp-name" },
+        { key: "birthdate", id: "emp-birthdate" },
+        { key: "mbti", id: "emp-mbti" },
+      ]);
       return;
     }
     const token = await getAccessToken();
@@ -314,11 +327,14 @@ export default function EmployeesPage() {
     setMbti("");
     setNotes("");
     setStrengths(["", "", "", "", ""]);
+    setAddErrors({});
     await load();
   }
 
   function startEdit(e: EmployeeRow) {
     setEditingId(e.id);
+    setEditErrors({});
+    setEditFormError(null);
     setEditName(e.name);
     setEditEmail(e.email ?? "");
     setEditDepartment(e.department ?? "");
@@ -337,21 +353,26 @@ export default function EmployeesPage() {
 
   async function saveEdit(id: string) {
     const token = await getAccessToken();
-    if (!token) return;
-    if (!editName.trim()) {
-      alert("氏名を入力してください。");
+    if (!token) {
+      setEditFormError("ログインが切れています。ページを読み込み直してください。");
       return;
     }
-    if (!editMbti) {
-      alert("MBTIを選択してください(総合レポートの相性診断に必要です)。");
-      return;
-    }
-    if (!editBirthdate) {
-      alert("生年月日を入力してください(占いの計算に必要です)。");
-      return;
-    }
-    if (editManagerId && wouldCreateCycle(id, editManagerId)) {
-      alert("この上司を設定すると、上司の連鎖が循環してしまいます。別の人を選んでください。");
+    setEditFormError(null);
+    const errs: FieldErrors = {};
+    if (!editName.trim()) errs.name = "氏名を入力してください。";
+    if (editManagerId && wouldCreateCycle(id, editManagerId))
+      errs.manager = "この上司にすると、上司のつながりが一周してしまいます。別の人を選んでください。";
+    if (!editBirthdate) errs.birthdate = "生年月日を選んでください(占いの計算に必要です)。";
+    if (!editMbti) errs.mbti = "MBTIを選んでください(総合レポートの相性診断に必要です)。";
+    setEditErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setEditFormError("赤くなっている欄を直してから、もう一度「保存する」を押してください。");
+      focusFirstError(errs, [
+        { key: "name", id: "edit-name" },
+        { key: "manager", id: "edit-manager" },
+        { key: "birthdate", id: "edit-birthdate" },
+        { key: "mbti", id: "edit-mbti" },
+      ]);
       return;
     }
     setSavingEdit(true);
@@ -373,7 +394,7 @@ export default function EmployeesPage() {
     setSavingEdit(false);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      alert(body.error || "更新に失敗しました。");
+      setEditFormError(body.error || "更新に失敗しました。");
       return;
     }
     setEditingId(null);
@@ -458,51 +479,60 @@ export default function EmployeesPage() {
           <h2>社員の登録</h2>
         </div>
         <div className="card">
-          <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="emp-name">氏名</label>
+          <div className="kit-grid" style={{ marginBottom: 16 }}>
+            <Field id="emp-name" label="氏名" required error={addErrors.name}>
               <input
                 id="emp-name"
                 type="text"
-                placeholder="山田 太郎"
+                placeholder="例: 山田 太郎"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-            </div>
-            <div className="field">
-              <label htmlFor="emp-email">メールアドレス(任意)</label>
+            </Field>
+            <Field id="emp-email" label="メールアドレス" error={addErrors.email}>
               <input
                 id="emp-email"
                 type="email"
-                placeholder="taro@example.com"
+                placeholder="例: taro@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
-            </div>
-            <div className="field">
-              <label htmlFor="emp-department">部署(任意)</label>
+            </Field>
+            <Field id="emp-department" label="部署">
               <input
                 id="emp-department"
                 type="text"
-                placeholder="営業部"
+                placeholder="例: 営業部"
                 value={department}
                 onChange={(e) => setDepartment(e.target.value)}
               />
-            </div>
-          </div>
-          <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="emp-position">役職(任意)</label>
+              <MisplacedDateHint
+                value={department}
+                birthdateId="emp-birthdate"
+                onMove={(d) => {
+                  setBirthdate(d);
+                  setDepartment("");
+                }}
+              />
+            </Field>
+            <Field id="emp-position" label="役職">
               <input
                 id="emp-position"
                 type="text"
-                placeholder="課長"
+                placeholder="例: 課長"
                 value={position}
                 onChange={(e) => setPosition(e.target.value)}
               />
-            </div>
-            <div className="field">
-              <label htmlFor="emp-manager">上司(任意)</label>
+              <MisplacedDateHint
+                value={position}
+                birthdateId="emp-birthdate"
+                onMove={(d) => {
+                  setBirthdate(d);
+                  setPosition("");
+                }}
+              />
+            </Field>
+            <Field id="emp-manager" label="上司">
               <select id="emp-manager" value={managerId} onChange={(e) => setManagerId(e.target.value)}>
                 <option value="">未選択</option>
                 {employees.map((e) => (
@@ -511,20 +541,11 @@ export default function EmployeesPage() {
                   </option>
                 ))}
               </select>
-            </div>
-          </div>
-          <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="emp-birthdate">生年月日(必須・占いの計算に使用)</label>
-              <input
-                id="emp-birthdate"
-                type="date"
-                value={birthdate}
-                onChange={(e) => setBirthdate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="emp-mbti">MBTI(必須)</label>
+            </Field>
+            <Field id="emp-birthdate" label="生年月日(占いの計算に使用)" required error={addErrors.birthdate}>
+              <BirthdateInput id="emp-birthdate" value={birthdate} onChange={setBirthdate} />
+            </Field>
+            <Field id="emp-mbti" label="MBTI" required error={addErrors.mbti}>
               <select id="emp-mbti" value={mbti} onChange={(e) => setMbti(e.target.value)}>
                 <option value="">未選択</option>
                 {MBTI_TYPES.map((t) => (
@@ -533,22 +554,26 @@ export default function EmployeesPage() {
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="field">
-              <label htmlFor="emp-notes">メモ(任意)</label>
+            </Field>
+            <Field id="emp-notes" label="メモ">
               <input
                 id="emp-notes"
                 type="text"
-                placeholder="配属・特記事項など"
+                placeholder="例: 配属・特記事項など"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
-            </div>
-          </div>
-          <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label>ストレングスファインダー 上位5資質(任意)</label>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <MisplacedDateHint
+                value={notes}
+                birthdateId="emp-birthdate"
+                onMove={(d) => {
+                  setBirthdate(d);
+                  setNotes("");
+                }}
+              />
+            </Field>
+            <Field id="emp-strength-0" label="ストレングスファインダー 上位5資質" wide>
+              <div className="kit-strengths">
                 <StrengthSelects
                   values={strengths}
                   onChange={(i, v) =>
@@ -557,12 +582,12 @@ export default function EmployeesPage() {
                   idPrefix="emp-strength"
                 />
               </div>
-            </div>
-            <button onClick={handleAdd} disabled={adding} className="btn btn-primary">
-              {adding ? "登録中..." : "社員を追加"}
-            </button>
+            </Field>
           </div>
-          {addError && <div className="alert alert-error" style={{ marginBottom: 0 }}>{addError}</div>}
+          {addError && <div className="alert alert-error" style={{ marginBottom: 12 }}>{addError}</div>}
+          <button onClick={handleAdd} disabled={adding} className="btn btn-primary">
+            {adding ? "登録中..." : "社員を追加"}
+          </button>
         </div>
       </div>
 
@@ -588,97 +613,8 @@ export default function EmployeesPage() {
               </thead>
               <tbody>
                 {employees.map((e) => {
-                  if (editingId === e.id) {
-                    return (
-                      <tr key={e.id}>
-                        <td>
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(ev) => setEditName(ev.target.value)}
-                            style={{ width: 100 }}
-                          />
-                        </td>
-                        <td colSpan={7}>
-                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                            <input
-                              type="email"
-                              placeholder="メール"
-                              value={editEmail}
-                              onChange={(ev) => setEditEmail(ev.target.value)}
-                              style={{ width: 150 }}
-                            />
-                            <input
-                              type="text"
-                              placeholder="部署"
-                              value={editDepartment}
-                              onChange={(ev) => setEditDepartment(ev.target.value)}
-                              style={{ width: 100 }}
-                            />
-                            <input
-                              type="text"
-                              placeholder="役職"
-                              value={editPosition}
-                              onChange={(ev) => setEditPosition(ev.target.value)}
-                              style={{ width: 90 }}
-                            />
-                            <select
-                              value={editManagerId}
-                              onChange={(ev) => setEditManagerId(ev.target.value)}
-                            >
-                              <option value="">上司未選択</option>
-                              {employees
-                                .filter((other) => other.id !== e.id)
-                                .map((other) => (
-                                  <option key={other.id} value={other.id}>
-                                    {other.name}
-                                  </option>
-                                ))}
-                            </select>
-                            <input
-                              type="date"
-                              value={editBirthdate}
-                              onChange={(ev) => setEditBirthdate(ev.target.value)}
-                            />
-                            <select value={editMbti} onChange={(ev) => setEditMbti(ev.target.value)}>
-                              <option value="">MBTI未選択</option>
-                              {MBTI_TYPES.map((t) => (
-                                <option key={t.code} value={t.code}>
-                                  {t.code}({t.name})
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="text"
-                              placeholder="メモ"
-                              value={editNotes}
-                              onChange={(ev) => setEditNotes(ev.target.value)}
-                              style={{ width: 120 }}
-                            />
-                            <StrengthSelects
-                              values={editStrengths}
-                              onChange={(i, v) =>
-                                setEditStrengths((prev) => prev.map((p, idx) => (idx === i ? v : p)))
-                              }
-                              idPrefix={`edit-strength-${e.id}`}
-                            />
-                            <button
-                              onClick={() => saveEdit(e.id)}
-                              disabled={savingEdit}
-                              className="btn btn-primary btn-sm"
-                            >
-                              {savingEdit ? "保存中..." : "保存"}
-                            </button>
-                            <button onClick={cancelEdit} className="btn btn-outline btn-sm">
-                              キャンセル
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  }
                   return (
-                    <tr key={e.id}>
+                    <tr key={e.id} style={editingId === e.id ? { background: "#fff8e1" } : undefined}>
                       <td style={{ fontWeight: 500 }}>
                         {e.name}
                         {e.strengths && e.strengths.length > 0 ? (
@@ -785,6 +721,148 @@ export default function EmployeesPage() {
           </div>
         </div>
       </div>
+
+      {editingId && (() => {
+        const target = employees.find((x) => x.id === editingId);
+        if (!target) return null;
+        return (
+          <EditSheet
+            title={`${target.name} さんを編集`}
+            onCancel={cancelEdit}
+            onSave={() => saveEdit(target.id)}
+            saving={savingEdit}
+            error={editFormError}
+          >
+            <div className="kit-grid">
+              <Field id="edit-name" label="氏名" required error={editErrors.name}>
+                <input
+                  id="edit-name"
+                  type="text"
+                  value={editName}
+                  onChange={(ev) => setEditName(ev.target.value)}
+                />
+              </Field>
+              <Field id="edit-email" label="メールアドレス">
+                <input
+                  id="edit-email"
+                  type="email"
+                  placeholder="例: taro@example.com"
+                  value={editEmail}
+                  onChange={(ev) => setEditEmail(ev.target.value)}
+                />
+              </Field>
+              <Field id="edit-department" label="部署">
+                <input
+                  id="edit-department"
+                  type="text"
+                  placeholder="例: 営業部"
+                  value={editDepartment}
+                  onChange={(ev) => setEditDepartment(ev.target.value)}
+                />
+                <MisplacedDateHint
+                  value={editDepartment}
+                  birthdateId="edit-birthdate"
+                  onMove={(d) => {
+                    setEditBirthdate(d);
+                    setEditDepartment("");
+                    setEditErrors((prev) => ({ ...prev, birthdate: "" }));
+                  }}
+                />
+              </Field>
+              <Field id="edit-position" label="役職">
+                <input
+                  id="edit-position"
+                  type="text"
+                  placeholder="例: 課長"
+                  value={editPosition}
+                  onChange={(ev) => setEditPosition(ev.target.value)}
+                />
+                <MisplacedDateHint
+                  value={editPosition}
+                  birthdateId="edit-birthdate"
+                  onMove={(d) => {
+                    setEditBirthdate(d);
+                    setEditPosition("");
+                    setEditErrors((prev) => ({ ...prev, birthdate: "" }));
+                  }}
+                />
+              </Field>
+              <Field id="edit-manager" label="上司" error={editErrors.manager}>
+                <select
+                  id="edit-manager"
+                  value={editManagerId}
+                  onChange={(ev) => setEditManagerId(ev.target.value)}
+                >
+                  <option value="">未選択</option>
+                  {employees
+                    .filter((other) => other.id !== target.id)
+                    .map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field id="edit-birthdate" label="生年月日(占いの計算に使用)" required error={editErrors.birthdate}>
+                <BirthdateInput
+                  id="edit-birthdate"
+                  value={editBirthdate}
+                  onChange={(v) => {
+                    setEditBirthdate(v);
+                    if (v) setEditErrors((prev) => ({ ...prev, birthdate: "" }));
+                  }}
+                />
+              </Field>
+              <Field id="edit-mbti" label="MBTI" required error={editErrors.mbti}>
+                <select
+                  id="edit-mbti"
+                  value={editMbti}
+                  onChange={(ev) => {
+                    setEditMbti(ev.target.value);
+                    if (ev.target.value) setEditErrors((prev) => ({ ...prev, mbti: "" }));
+                  }}
+                >
+                  <option value="">未選択</option>
+                  {MBTI_TYPES.map((t) => (
+                    <option key={t.code} value={t.code}>
+                      {t.code}({t.name})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="edit-notes" label="メモ">
+                <input
+                  id="edit-notes"
+                  type="text"
+                  placeholder="例: 配属・特記事項など"
+                  value={editNotes}
+                  onChange={(ev) => setEditNotes(ev.target.value)}
+                />
+                <MisplacedDateHint
+                  value={editNotes}
+                  birthdateId="edit-birthdate"
+                  onMove={(d) => {
+                    setEditBirthdate(d);
+                    setEditNotes("");
+                    setEditErrors((prev) => ({ ...prev, birthdate: "" }));
+                  }}
+                />
+              </Field>
+              <Field id={`edit-strength-${target.id}-0`} label="ストレングスファインダー 上位5資質" wide>
+                <div className="kit-strengths">
+                  <StrengthSelects
+                    values={editStrengths}
+                    onChange={(i, v) =>
+                      setEditStrengths((prev) => prev.map((p, idx) => (idx === i ? v : p)))
+                    }
+                    idPrefix={`edit-strength-${target.id}`}
+                  />
+                </div>
+              </Field>
+            </div>
+          </EditSheet>
+        );
+      })()}
     </main>
   );
 }

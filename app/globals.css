@@ -551,4 +551,216 @@ table.table tbody tr:hover {
   .section {
     page-break-inside: avoid;
   }
-}
+}
+/* ---------- 管理画面フォーム部品(components/AdminFormKit.tsx) ---------- */
+
+.kit-field > select,
+.kit-field > input[type="number"],
+.kit-date {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 16px;
+  font-family: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  min-height: 46px;
+}
+
+.kit-field label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kit-required,
+.kit-optional {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.kit-required {
+  background: var(--color-error);
+  color: #fff;
+}
+
+.kit-optional {
+  background: #eef1f4;
+  color: var(--color-text-muted);
+}
+
+.kit-date-wrap {
+  position: relative;
+}
+
+.kit-date-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-size: 18px;
+}
+
+.kit-date {
+  padding-left: 40px;
+  cursor: pointer;
+  background: #f5f9ff;
+  border-color: var(--color-navy-light);
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+}
+
+.kit-hint {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 4px;
+}
+
+.field-invalid input,
+.field-invalid select,
+.field-invalid .kit-date {
+  border-color: var(--color-error) !important;
+  background: #fff5f5;
+  box-shadow: 0 0 0 3px rgba(200, 30, 30, 0.15);
+}
+
+.field-invalid > label {
+  color: var(--color-error);
+}
+
+.field-error {
+  color: var(--color-error);
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.kit-misplaced {
+  margin-top: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  background: #fff8e1;
+  border: 1px solid #f0c36d;
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.kit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.kit-grid .kit-field {
+  margin-bottom: 0;
+}
+
+.kit-field-wide {
+  grid-column: 1 / -1;
+}
+
+.kit-strengths {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.kit-strengths select {
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.kit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.kit-sheet {
+  background: var(--color-surface);
+  border-radius: var(--radius-md);
+  width: 100%;
+  max-width: 680px;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+
+.kit-sheet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.kit-sheet-head h2 {
+  font-size: 17px;
+  margin: 0;
+}
+
+.kit-sheet-body {
+  padding: 20px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.kit-sheet-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+@media (max-width: 640px) {
+  .kit-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kit-overlay {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .kit-sheet {
+    max-width: none;
+    max-height: none;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .kit-sheet-body {
+    padding: 16px;
+  }
+
+  .kit-sheet-foot {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .kit-sheet-foot .btn {
+    flex: 1 1 0;
+  }
+}
+
+/* 候補者一覧の表がスマホの画面幅を超えて、ページ全体が横に広がらないようにする */
+@media (max-width: 640px) {
+  .cand-table-wrap {
+    overflow-x: auto !important;
+  }
+}

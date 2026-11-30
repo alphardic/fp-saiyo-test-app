@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { formatMbti, MBTI_TYPES } from "@/lib/mbti";
 import { STRENGTHS_DOMAINS } from "@/lib/strengths";
+import {
+  BirthdateInput,
+  EditSheet,
+  Field,
+  FieldErrors,
+  focusFirstError,
+} from "@/components/AdminFormKit";
 
 interface SessionRow {
   id: string;
@@ -180,6 +187,7 @@ export default function AdminDashboardPage() {
   const [birthdate, setBirthdate] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [addErrors, setAddErrors] = useState<FieldErrors>({});
 
   const [origin, setOrigin] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -216,6 +224,8 @@ export default function AdminDashboardPage() {
   const [editBirthdate, setEditBirthdate] = useState("");
   const [editStrengths, setEditStrengths] = useState<string[]>(["", "", "", "", ""]);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editErrors, setEditErrors] = useState<FieldErrors>({});
+  const [editFormError, setEditFormError] = useState<string | null>(null);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -268,12 +278,18 @@ export default function AdminDashboardPage() {
 
   async function handleAddCandidate() {
     setAddError(null);
-    if (!name || !email) {
-      setAddError("名前とメールアドレスを入力してください。");
-      return;
-    }
-    if (!birthdate) {
-      setAddError("生年月日を入力してください(占いの計算に使用します)。");
+    const errs: FieldErrors = {};
+    if (!name.trim()) errs.name = "氏名を入力してください。";
+    if (!email.trim()) errs.email = "メールアドレスを入力してください。";
+    if (!birthdate) errs.birthdate = "生年月日を選んでください(占いの計算に使用します)。";
+    setAddErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setAddError("赤くなっている欄を入力してください。");
+      focusFirstError(errs, [
+        { key: "name", id: "cand-name" },
+        { key: "email", id: "cand-email" },
+        { key: "birthdate", id: "cand-birthdate" },
+      ]);
       return;
     }
     const token = await getAccessToken();
@@ -311,6 +327,7 @@ export default function AdminDashboardPage() {
     setFpLicense("");
     setFpAffiliation("");
     setBirthdate("");
+    setAddErrors({});
     await load();
   }
 
@@ -469,6 +486,8 @@ export default function AdminDashboardPage() {
 
   function startEdit(c: CandidateRow) {
     setEditingId(c.id);
+    setEditErrors({});
+    setEditFormError(null);
     setEditName(c.name);
     setEditEmail(c.email);
     setEditAge(c.age !== null ? String(c.age) : "");
@@ -486,9 +505,21 @@ export default function AdminDashboardPage() {
 
   async function saveEdit(id: string) {
     const token = await getAccessToken();
-    if (!token) return;
-    if (!editName.trim() || !editEmail.trim()) {
-      alert("氏名とメールアドレスは空にできません。");
+    if (!token) {
+      setEditFormError("ログインが切れています。ページを読み込み直してください。");
+      return;
+    }
+    setEditFormError(null);
+    const errs: FieldErrors = {};
+    if (!editName.trim()) errs.name = "氏名は空にできません。";
+    if (!editEmail.trim()) errs.email = "メールアドレスは空にできません。";
+    setEditErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setEditFormError("赤くなっている欄を直してから、もう一度「保存する」を押してください。");
+      focusFirstError(errs, [
+        { key: "name", id: "cedit-name" },
+        { key: "email", id: "cedit-email" },
+      ]);
       return;
     }
     setSavingEdit(true);
@@ -509,7 +540,7 @@ export default function AdminDashboardPage() {
     setSavingEdit(false);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      alert(body.error || "更新に失敗しました。");
+      setEditFormError(body.error || "更新に失敗しました。");
       return;
     }
     setEditingId(null);
@@ -730,8 +761,8 @@ export default function AdminDashboardPage() {
         </div>
         <div className="card">
           <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="cand-name">氏名</label>
+            <div className={"field" + (addErrors.name ? " field-invalid" : "")}>
+              <label htmlFor="cand-name">氏名(必須)</label>
               <input
                 id="cand-name"
                 type="text"
@@ -739,9 +770,10 @@ export default function AdminDashboardPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
+              {addErrors.name && <div className="field-error">⚠ {addErrors.name}</div>}
             </div>
-            <div className="field">
-              <label htmlFor="cand-email">メールアドレス</label>
+            <div className={"field" + (addErrors.email ? " field-invalid" : "")}>
+              <label htmlFor="cand-email">メールアドレス(必須)</label>
               <input
                 id="cand-email"
                 type="email"
@@ -749,6 +781,7 @@ export default function AdminDashboardPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
+              {addErrors.email && <div className="field-error">⚠ {addErrors.email}</div>}
             </div>
           </div>
           <div className="form-row" style={{ marginBottom: 16 }}>
@@ -808,15 +841,10 @@ export default function AdminDashboardPage() {
                 ))}
               </select>
             </div>
-            <div className="field">
-              <label htmlFor="cand-birthdate">生年月日</label>
-              <input
-                id="cand-birthdate"
-                type="date"
-                value={birthdate}
-                onChange={(e) => setBirthdate(e.target.value)}
-                required
-              />
+            <div className={"field" + (addErrors.birthdate ? " field-invalid" : "")}>
+              <label htmlFor="cand-birthdate">生年月日(必須)</label>
+              <BirthdateInput id="cand-birthdate" value={birthdate} onChange={setBirthdate} />
+              {addErrors.birthdate && <div className="field-error">⚠ {addErrors.birthdate}</div>}
             </div>
             <button onClick={handleAddCandidate} disabled={adding} className="btn btn-primary">
               {adding ? "登録中..." : "候補者を追加"}
@@ -965,7 +993,7 @@ export default function AdminDashboardPage() {
             )}
           </div>
 
-          <div className="table-wrap" style={{ overflow: "visible", border: "none", borderRadius: 0 }}>
+          <div className="table-wrap cand-table-wrap" style={{ overflow: "visible", border: "none", borderRadius: 0 }}>
             <table className="table">
               <thead>
                 <tr>
@@ -979,101 +1007,6 @@ export default function AdminDashboardPage() {
               </thead>
               <tbody>
                 {candidates.map((c) => {
-                  if (editingId === c.id) {
-                    return (
-                      <tr key={c.id}>
-                        <td style={{ padding: "8px 12px" }}>
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.includes(c.id)}
-                            onChange={() => toggleSelect(c.id)}
-                          />
-                        </td>
-                        <td style={{ padding: "8px 12px" }}>
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            style={{ width: 100 }}
-                          />
-                        </td>
-                        <td colSpan={4} style={{ padding: "8px 12px" }}>
-                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                            <input
-                              type="email"
-                              value={editEmail}
-                              onChange={(e) => setEditEmail(e.target.value)}
-                              style={{ width: 160 }}
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              placeholder="年齢"
-                              value={editAge}
-                              onChange={(e) => setEditAge(e.target.value)}
-                              style={{ width: 70 }}
-                            />
-                            <select
-                              value={editFpExperience}
-                              onChange={(e) => setEditFpExperience(e.target.value)}
-                            >
-                              <option value="">実務経験未選択</option>
-                              {FP_EXPERIENCE_OPTIONS.map((v) => (
-                                <option key={v} value={v}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                            <select
-                              value={editFpLicense}
-                              onChange={(e) => setEditFpLicense(e.target.value)}
-                            >
-                              <option value="">資格未選択</option>
-                              {FP_LICENSE_OPTIONS.map((v) => (
-                                <option key={v} value={v}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                            <select
-                              value={editFpAffiliation}
-                              onChange={(e) => setEditFpAffiliation(e.target.value)}
-                            >
-                              <option value="">区分未選択</option>
-                              {FP_AFFILIATION_OPTIONS.map((v) => (
-                                <option key={v} value={v}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="date"
-                              value={editBirthdate}
-                              onChange={(e) => setEditBirthdate(e.target.value)}
-                            />
-                            <StrengthSelects
-                              values={editStrengths}
-                              onChange={(i, v) =>
-                                setEditStrengths((prev) => prev.map((p, idx) => (idx === i ? v : p)))
-                              }
-                              idPrefix={`cand-strength-${c.id}`}
-                            />
-                            <button
-                              onClick={() => saveEdit(c.id)}
-                              disabled={savingEdit}
-                              className="btn btn-primary btn-sm"
-                            >
-                              {savingEdit ? "保存中..." : "保存"}
-                            </button>
-                            <button onClick={cancelEdit} className="btn btn-outline btn-sm">
-                              キャンセル
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  }
-
                   const session = sessionFor(c.id);
                   const mainStatus = session?.status ?? "not_started";
                   const lc = logicCandidateFor(c.id);
@@ -1086,7 +1019,7 @@ export default function AdminDashboardPage() {
 
                   return (
                     <>
-                      <tr key={c.id} style={{ height: 52 }}>
+                      <tr key={c.id} style={editingId === c.id ? { height: 52, background: "#fff8e1" } : { height: 52 }}>
                         <td style={{ padding: "8px 12px" }}>
                           <input
                             type="checkbox"
@@ -1445,6 +1378,104 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       </div>
+      {editingId && (() => {
+        const target = candidates.find((x) => x.id === editingId);
+        if (!target) return null;
+        return (
+          <EditSheet
+            title={`${target.name} さんを編集`}
+            onCancel={cancelEdit}
+            onSave={() => saveEdit(target.id)}
+            saving={savingEdit}
+            error={editFormError}
+          >
+            <div className="kit-grid">
+              <Field id="cedit-name" label="氏名" required error={editErrors.name}>
+                <input
+                  id="cedit-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </Field>
+              <Field id="cedit-email" label="メールアドレス" required error={editErrors.email}>
+                <input
+                  id="cedit-email"
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                />
+              </Field>
+              <Field id="cedit-age" label="年齢">
+                <input
+                  id="cedit-age"
+                  type="number"
+                  min={0}
+                  placeholder="例: 30"
+                  value={editAge}
+                  onChange={(e) => setEditAge(e.target.value)}
+                />
+              </Field>
+              <Field id="cedit-birthdate" label="生年月日(占いの計算に使用)">
+                <BirthdateInput id="cedit-birthdate" value={editBirthdate} onChange={setEditBirthdate} />
+              </Field>
+              <Field id="cedit-fp-exp" label="金融・FP実務経験">
+                <select
+                  id="cedit-fp-exp"
+                  value={editFpExperience}
+                  onChange={(e) => setEditFpExperience(e.target.value)}
+                >
+                  <option value="">未選択</option>
+                  {FP_EXPERIENCE_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="cedit-fp-license" label="FP資格">
+                <select
+                  id="cedit-fp-license"
+                  value={editFpLicense}
+                  onChange={(e) => setEditFpLicense(e.target.value)}
+                >
+                  <option value="">未選択</option>
+                  {FP_LICENSE_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="cedit-fp-affiliation" label="区分">
+                <select
+                  id="cedit-fp-affiliation"
+                  value={editFpAffiliation}
+                  onChange={(e) => setEditFpAffiliation(e.target.value)}
+                >
+                  <option value="">未選択</option>
+                  {FP_AFFILIATION_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id={`cand-strength-${target.id}-0`} label="ストレングスファインダー 上位5資質" wide>
+                <div className="kit-strengths">
+                  <StrengthSelects
+                    values={editStrengths}
+                    onChange={(i, v) =>
+                      setEditStrengths((prev) => prev.map((p, idx) => (idx === i ? v : p)))
+                    }
+                    idPrefix={`cand-strength-${target.id}`}
+                  />
+                </div>
+              </Field>
+            </div>
+          </EditSheet>
+        );
+      })()}
     </main>
   );
 }
