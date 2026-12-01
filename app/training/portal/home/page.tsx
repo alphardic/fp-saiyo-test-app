@@ -286,6 +286,21 @@ export default function TrainingPortalHomePage() {
       <div className="section">
         <div className="section-title">
           <span className="dot" />
+          <h2>新人研修の管理</h2>
+        </div>
+        <div className="card">
+          <p className="text-muted" style={{ marginTop: 0 }}>
+            新人ごとのスケジュール、指導者のチェック(総合OK・一言)、本人の振り返り、ロープレ検定をまとめて管理します。
+          </p>
+          <a className="btn btn-primary" href="/training/portal/program">
+            新人研修の管理を開く
+          </a>
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-title">
+          <span className="dot" />
           <h2>研修動画から研修を作る</h2>
         </div>
         <div className="card">
