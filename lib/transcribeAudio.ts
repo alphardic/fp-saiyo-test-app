@@ -17,7 +17,10 @@ interface AiBinding {
 
 export class TranscribeError extends Error {}
 
-export async function transcribeWavBase64(wavBase64: string): Promise<string> {
+/**
+ * @param initialPrompt 用語集など。固有名詞・社内用語の聞き間違いを減らすために Whisper に先に渡す
+ */
+export async function transcribeWavBase64(wavBase64: string, initialPrompt?: string | null): Promise<string> {
   const { env } = await getCloudflareContext({ async: true });
   const ai = (env as unknown as { AI?: AiBinding }).AI;
   if (!ai) {
@@ -32,6 +35,7 @@ export async function transcribeWavBase64(wavBase64: string): Promise<string> {
     // 無音の区間を飛ばして、無音での誤認識(同じ言葉の繰り返しなど)を防ぐ
     vad_filter: true,
     condition_on_previous_text: false,
+    ...(initialPrompt?.trim() ? { initial_prompt: initialPrompt.trim().slice(0, 800) } : {}),
   });
   return (result.text ?? "").trim();
 }

@@ -23,6 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: { courseId: s
       fileName: course.name,
       sourceNotes: course.source_notes,
       currentTitle: course.name,
+      keyMessage: course.key_message,
     });
 
     const supabase = getSupabaseServerClient();

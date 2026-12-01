@@ -7,12 +7,17 @@ import { default as handler } from "./.open-next/worker.js";
 export default {
   fetch: handler.fetch,
 
-  /** 毎時、お知らせメールの定期処理(下書き作成・催促・承認済みの号の配信)を呼ぶ */
+  /**
+   * 定期実行。wrangler.jsonc の crons ごとに呼ばれる。
+   * - "0 * * * *"(毎時0分): お知らせメールの定期処理(下書き作成・催促・承認済みの号の配信)
+   * - "* * * * *"(1分ごと): 研修動画の自動作業(文字起こし〜問題作成)を進める
+   */
   async scheduled(event, env, ctx) {
-    const request = new Request(
-      "https://fp-saiyo-test-app.tanaka-a6c.workers.dev/api/cron/newsletter",
-      { method: "POST", headers: { "x-cron-secret": env.SUPABASE_SERVICE_ROLE_KEY ?? "" } }
-    );
+    const path = event.cron === "0 * * * *" ? "/api/cron/newsletter" : "/api/cron/training-pipeline";
+    const request = new Request("https://fp-saiyo-test-app.tanaka-a6c.workers.dev" + path, {
+      method: "POST",
+      headers: { "x-cron-secret": env.SUPABASE_SERVICE_ROLE_KEY ?? "" },
+    });
     ctx.waitUntil(handler.fetch(request, env, ctx));
   },
 };

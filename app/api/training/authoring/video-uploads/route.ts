@@ -4,6 +4,7 @@ import { AuthoringError, handleAuthoring, resolveActor } from "@/lib/trainingAut
 import { withVimeo } from "@/lib/trainingVideoAuthoring";
 import { createVideoUpload } from "@/lib/vimeoApi";
 import { toVimeoPlayerUrl } from "@/lib/vimeo";
+import { upsertJob } from "@/lib/trainingPipeline";
 
 /** 研修動画として受け付ける最大サイズ(5GB) */
 const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
@@ -53,6 +54,10 @@ export async function POST(req: NextRequest) {
         500
       );
     }
+    // 自動作業の記録を作っておく(待ち時間に入れた設定の置き場所と、送信を続きから再開するため)
+    await upsertJob(data.id as string, { upload_link: upload.uploadLink }).catch((e) =>
+      console.error("自動作業の記録を作れませんでした:", e)
+    );
     return { courseId: data.id as string, uploadLink: upload.uploadLink, vimeoLink: upload.link };
   });
 }

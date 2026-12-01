@@ -8,9 +8,11 @@ import { chunkCount, chunkToWavBase64, decodeAudio } from "@/lib/videoAudio";
 
 /**
  * 研修動画から研修を作る(社員用ポータル)。
- * 1. 動画をアップロード(Vimeo へ直接送る) → 2. 動画の音声を文字起こし(自動。資料があれば補足)
- * → 3. AIがタイトル・説明文を作る → 4. AIの文言でサムネイルを作る
- * → 5. AIがテストを作る → 6. カリキュラムに入れる
+ * 1. 動画をアップロード(Vimeo へ直接送る。同時に音声をサーバーへ預ける)
+ *    → 預け終わったら画面を閉じてよい
+ * 2. AIの自動作業(サーバーの定期処理): 文字起こし → タイトル・説明文 → 知識ポイント → 問題
+ *    待っている間に「伝えたいこと」「用語集」「カリキュラム」「招待する人」などを入れておける
+ * 3. タイトル・説明文を確認 → 4. サムネイル → 5. 問題を確認して配布
  */
 
 interface CourseDetail {
@@ -35,7 +37,36 @@ interface VideoState {
   customThumbnail?: boolean;
 }
 
-/** 時間のかかる処理の間、スマホの画面が消えないようにする(消えると処理が止まるため) */
+interface JobView {
+  status: "staging" | "queued" | "running" | "ready" | "failed";
+  step: "transcribe" | "package" | "outline" | "questions" | "done";
+  chunkTotal: number;
+  chunkDone: number;
+  pointTotal: number;
+  pointDone: number;
+  pointCount: number;
+  thumbnailCopy: ThumbnailCopy | null;
+  inviteeIds: string[];
+  uploadLink: string | null;
+  error: string | null;
+  attempts: number;
+  updatedAt: string;
+}
+
+interface Settings {
+  keyMessage: string;
+  glossary: string;
+  roleplayPoints: string;
+  dueDate: string;
+}
+
+interface Curriculum {
+  id: string;
+  name: string;
+  items: { courseId: string; name: string; dayLabel?: string | null }[];
+}
+
+/** 時間のかかる処理の間、スマホの画面が消えないようにする(消えると送信が止まるため) */
 async function keepScreenOn(): Promise<() => void> {
   try {
     const nav = navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } };
@@ -48,23 +79,24 @@ async function keepScreenOn(): Promise<() => void> {
   }
 }
 
-const LONG_TASKS = new Set(["upload", "transcribe", "test"]);
-
-interface Curriculum {
-  id: string;
-  name: string;
-  items: { courseId: string; name: string }[];
-}
+const LONG_TASKS = new Set(["upload", "stage"]);
 
 const CHUNK_BYTES = 16 * 1024 * 1024;
-/** 文字起こしで1回に送る音声の長さ(秒)と、同時に送る数 */
-const TRANSCRIBE_CHUNK_SEC = 60;
-const TRANSCRIBE_PARALLEL = 3;
+/** 音声を預けるときの1区切りの長さ(秒。サーバーの区切りと同じ)と、同時に送る数 */
+const AUDIO_CHUNK_SEC = 60;
+const AUDIO_PARALLEL = 3;
 
-/** tus 方式で Vimeo に動画を送る。失敗したら Vimeo に送れた位置を確かめて続きから送り直す */
+/** tus 方式で Vimeo に動画を送る。送れた位置を Vimeo に確かめて、続きから送る */
 async function tusUpload(file: File, uploadLink: string, onProgress: (ratio: number) => void): Promise<void> {
-  let offset = 0;
+  const tusOffset = async (): Promise<number | null> => {
+    const head = await fetch(uploadLink, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } }).catch(() => null);
+    const confirmed = head?.ok ? head.headers.get("Upload-Offset") : null;
+    return confirmed ? Number(confirmed) : null;
+  };
+  // 開き直したときは、前回送れたところから
+  let offset = (await tusOffset()) ?? 0;
   let failures = 0;
+  onProgress(offset / file.size);
   while (offset < file.size) {
     const chunk = file.slice(offset, Math.min(offset + CHUNK_BYTES, file.size));
     try {
@@ -93,24 +125,41 @@ async function tusUpload(file: File, uploadLink: string, onProgress: (ratio: num
       failures += 1;
       if (failures > 5) throw e;
       await new Promise((r) => setTimeout(r, 2000 * failures));
-      const head = await fetch(uploadLink, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } }).catch(() => null);
-      const confirmed = head?.headers.get("Upload-Offset");
-      if (confirmed) offset = Number(confirmed);
+      const confirmed = await tusOffset();
+      if (confirmed !== null) offset = confirmed;
     }
   }
 }
 
-function StepTitle({ n, title, done }: { n: number; title: string; done?: boolean }) {
+function StepTitle({ n, title, done }: { n: number | string; title: string; done?: boolean }) {
   return (
     <div className="section-title">
       <span className="dot" />
       <h2>
-        {n}. {title}
+        {typeof n === "number" ? `${n}. ` : ""}
+        {title}
         {done ? " ✅" : ""}
       </h2>
     </div>
   );
 }
+
+function Bar({ ratio }: { ratio: number }) {
+  return (
+    <div style={{ height: 8, background: "#e5e7eb", borderRadius: 4, overflow: "hidden" }}>
+      <div
+        style={{
+          width: `${Math.max(3, Math.round(ratio * 100))}%`,
+          height: "100%",
+          background: "var(--color-primary, #1d4ed8)",
+          transition: "width 0.3s",
+        }}
+      />
+    </div>
+  );
+}
+
+const ACTIVE_JOB = new Set(["queued", "running"]);
 
 function VideoNewPageInner() {
   const router = useRouter();
@@ -118,16 +167,29 @@ function VideoNewPageInner() {
   const [courseId, setCourseId] = useState<string | null>(searchParams.get("courseId"));
   const [detail, setDetail] = useState<CourseDetail | null>(null);
   const [video, setVideo] = useState<VideoState | null>(null);
+  const [job, setJob] = useState<JobView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
 
   // 1. アップロード
   const [file, setFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  // 2. 内容
+  const [stageProgress, setStageProgress] = useState<{ done: number; total: number } | null>(null);
+  // 待っている間に入れておくこと
+  const [settings, setSettings] = useState<Settings>({ keyMessage: "", glossary: "", roleplayPoints: "", dueDate: "" });
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [extraBusy, setExtraBusy] = useState<string | null>(null);
+  const [extraMessage, setExtraMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [script, setScript] = useState("");
-  const [transcribeProgress, setTranscribeProgress] = useState<{ done: number; total: number } | null>(null);
-  const [showExtra, setShowExtra] = useState(false);
+  const [employees, setEmployees] = useState<{ id: string; name: string }[] | null>(null);
+  const [inviteeIds, setInviteeIds] = useState<string[]>([]);
+  const [employeeFilter, setEmployeeFilter] = useState("");
+  const [curricula, setCurricula] = useState<Curriculum[]>([]);
+  const [curriculumId, setCurriculumId] = useState("");
+  const [newCurriculumName, setNewCurriculumName] = useState("");
+  const [dayLabel, setDayLabel] = useState("");
+  const [pointCount, setPointCount] = useState(10);
   // 3. タイトル・説明
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -136,13 +198,7 @@ function VideoNewPageInner() {
   const [thumb, setThumb] = useState<ThumbnailCopy>({ headline: "", subline: "", keywords: ["", "", ""] });
   const [thumbSaved, setThumbSaved] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // 5. テスト
-  const [pointCount, setPointCount] = useState(10);
-  const [genProgress, setGenProgress] = useState<{ done: number; total: number; label: string } | null>(null);
-  // 6. カリキュラム
-  const [curricula, setCurricula] = useState<Curriculum[]>([]);
-  const [curriculumId, setCurriculumId] = useState("");
-  const [newCurriculumName, setNewCurriculumName] = useState("");
+  const serverText = useRef({ title: "", description: "", targetAudience: "" });
 
   const api = useCallback(
     async (path: string, init: { method?: string; json?: unknown; form?: FormData } = {}) => {
@@ -167,9 +223,17 @@ function VideoNewPageInner() {
     async (id: string) => {
       const data = (await api(`/api/training/authoring/courses/${id}`)) as CourseDetail;
       setDetail(data);
-      setTitle((prev) => prev || data.course.name);
-      setDescription((prev) => prev || data.course.description || "");
-      setTargetAudience((prev) => prev || data.course.target_audience || "");
+      // 自動作業でタイトルなどが変わるので、手で触っていない欄(前回サーバーから読んだ値のまま)は新しい値にそろえる
+      const last = serverText.current;
+      const next = {
+        title: data.course.name,
+        description: data.course.description || "",
+        targetAudience: data.course.target_audience || "",
+      };
+      setTitle((prev) => (prev === last.title ? next.title : prev));
+      setDescription((prev) => (prev === last.description ? next.description : prev));
+      setTargetAudience((prev) => (prev === last.targetAudience ? next.targetAudience : prev));
+      serverText.current = next;
       return data;
     },
     [api]
@@ -186,12 +250,32 @@ function VideoNewPageInner() {
     [api]
   );
 
+  const loadPipeline = useCallback(
+    async (id: string, withEmployees = false) => {
+      try {
+        const data = await api(`/api/training/authoring/courses/${id}/pipeline${withEmployees ? "?employees=1" : ""}`);
+        setJob(data.job);
+        if (data.employees) setEmployees(data.employees);
+        if (withEmployees) {
+          setSettings(data.settings);
+          setSettingsLoaded(true);
+          setInviteeIds(data.job?.inviteeIds ?? []);
+          if (data.job?.pointCount) setPointCount(data.job.pointCount);
+        }
+        return data.job as JobView | null;
+      } catch {
+        return null;
+      }
+    },
+    [api]
+  );
+
   const loadCurricula = useCallback(async () => {
     try {
       const data = await api("/api/training/authoring/curricula");
       setCurricula(data.curricula ?? []);
-    } catch (e) {
-      setMessage({ type: "error", text: (e as Error).message });
+    } catch {
+      // カリキュラムが使えなくても、ほかの手順は進められる
     }
   }, [api]);
 
@@ -199,8 +283,9 @@ function VideoNewPageInner() {
     if (!courseId) return;
     loadCourse(courseId).catch((e) => setMessage({ type: "error", text: e.message }));
     loadVideo(courseId);
+    loadPipeline(courseId, true);
     loadCurricula();
-  }, [courseId, loadCourse, loadVideo, loadCurricula]);
+  }, [courseId, loadCourse, loadVideo, loadPipeline, loadCurricula]);
 
   // Vimeo の変換が終わるまで、30秒ごとに状態を見る
   useEffect(() => {
@@ -208,6 +293,33 @@ function VideoNewPageInner() {
     const timer = window.setInterval(() => loadVideo(courseId), 30000);
     return () => window.clearInterval(timer);
   }, [courseId, video?.ready, loadVideo]);
+
+  // 自動作業の途中は、10秒ごとに進み具合を見る
+  const jobActive = !!job && ACTIVE_JOB.has(job.status);
+  useEffect(() => {
+    if (!courseId || !jobActive) return;
+    const timer = window.setInterval(async () => {
+      const next = await loadPipeline(courseId);
+      if (next && !ACTIVE_JOB.has(next.status)) {
+        await loadCourse(courseId).catch(() => undefined);
+        if (next.status === "ready") {
+          setMessage({ type: "success", text: "AIの自動作業が終わりました。下の手順3〜5で仕上げてください。" });
+        }
+      } else {
+        // 知識ポイント・問題の数を更新する
+        loadCourse(courseId).catch(() => undefined);
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [courseId, jobActive, loadPipeline, loadCourse]);
+
+  // AIが作ったサムネイルの文言を、まだ何も入っていなければ入れる
+  useEffect(() => {
+    if (job?.thumbnailCopy && !thumb.headline) {
+      const keywords = [...(job.thumbnailCopy.keywords ?? []), "", "", ""].slice(0, 3);
+      setThumb({ headline: job.thumbnailCopy.headline, subline: job.thumbnailCopy.subline, keywords });
+    }
+  }, [job?.thumbnailCopy, thumb.headline]);
 
   useEffect(() => {
     if (canvasRef.current) drawThumbnail(canvasRef.current, thumb);
@@ -227,48 +339,37 @@ function VideoNewPageInner() {
     }
   }
 
-  // ---- 1. アップロード
-  async function startUpload() {
-    if (!file) return;
-    await run("upload", async () => {
-      const created = await api("/api/training/authoring/video-uploads", {
-        method: "POST",
-        json: { fileName: file.name, size: file.size },
-      });
-      setUploadProgress(0);
-      await tusUpload(file, created.uploadLink, setUploadProgress);
-      setCourseId(created.courseId);
-      router.replace(`/training/portal/video-new?courseId=${created.courseId}`);
-      // そのまま、手元の動画ファイルから音声を文字起こしする
-      setMessage({ type: "info", text: "アップロードが終わりました。続けて、動画の音声を文字起こしします。" });
-      setBusy("transcribe");
-      await transcribeFile(created.courseId, file);
-    });
+  /** 待ち時間の入力欄用。アップロード中でも使えるよう、全体の busy とは別に管理する */
+  async function runExtra(key: string, fn: () => Promise<string>) {
+    setExtraBusy(key);
+    setExtraMessage(null);
+    try {
+      setExtraMessage({ type: "success", text: await fn() });
+    } catch (e) {
+      setExtraMessage({ type: "error", text: (e as Error).message });
+    } finally {
+      setExtraBusy(null);
+    }
   }
 
-  // ---- 2. 文字起こし
-  /** 動画ファイルの音声を1分ずつ文字にし、資料ノートに「動画の文字起こし」として保存する */
-  async function transcribeFile(id: string, video: File) {
-    setTranscribeProgress({ done: 0, total: 0 });
+  // ---- 1. アップロード
+  /** 動画の音声を1分ずつ取り出してサーバーに預け、自動作業を始める */
+  async function stageAudio(id: string, videoFile: File) {
+    setStageProgress({ done: 0, total: 0 });
     try {
-      const track = await decodeAudio(video);
-      const total = chunkCount(track, TRANSCRIBE_CHUNK_SEC);
-      const texts: string[] = new Array(total).fill("");
+      const track = await decodeAudio(videoFile);
+      const total = chunkCount(track, AUDIO_CHUNK_SEC);
       let next = 0;
       let done = 0;
-      setTranscribeProgress({ done: 0, total });
+      setStageProgress({ done: 0, total });
       const worker = async () => {
         while (next < total) {
           const index = next++;
-          const wav = chunkToWavBase64(track, index, TRANSCRIBE_CHUNK_SEC);
+          const wav = chunkToWavBase64(track, index, AUDIO_CHUNK_SEC);
           let lastError: unknown = null;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              const res = await api(`/api/training/authoring/courses/${id}/video/transcribe`, {
-                method: "POST",
-                json: { wav },
-              });
-              texts[index] = res.text ?? "";
+              await api(`/api/training/authoring/courses/${id}/pipeline/audio`, { method: "POST", json: { index, wav } });
               lastError = null;
               break;
             } catch (e) {
@@ -278,57 +379,158 @@ function VideoNewPageInner() {
           }
           if (lastError) throw lastError;
           done += 1;
-          setTranscribeProgress({ done, total });
+          setStageProgress({ done, total });
         }
       };
-      await Promise.all(Array.from({ length: Math.min(TRANSCRIBE_PARALLEL, total) }, worker));
-
-      const transcript = texts
-        .map((t, i) => (t.trim() ? `[${i * (TRANSCRIBE_CHUNK_SEC / 60)}分〜] ${t.trim()}` : ""))
-        .filter(Boolean)
-        .join("\n");
-      if (!transcript) throw new Error("音声から言葉を聞き取れませんでした。");
-      const current = await loadCourse(id);
-      const merged = [current.course.source_notes.trim(), `## 動画の文字起こし\n\n${transcript}`]
-        .filter(Boolean)
-        .join("\n\n");
-      await api(`/api/training/authoring/courses/${id}`, { method: "PATCH", json: { sourceNotes: merged } });
-      await loadCourse(id);
-      setMessage({
-        type: "success",
-        text: `動画の音声を文字起こししました(約${Math.round(track.durationSec / 60)}分・${transcript.length.toLocaleString()}文字)。次の「AIで作る」に進めます。`,
+      await Promise.all(Array.from({ length: Math.min(AUDIO_PARALLEL, total) }, worker));
+      await api(`/api/training/authoring/courses/${id}/pipeline/start`, {
+        method: "POST",
+        json: { mode: "transcribe", chunkTotal: total },
       });
     } finally {
-      setTranscribeProgress(null);
+      setStageProgress(null);
     }
   }
 
-  async function transcribeAgain(video: File) {
-    if (!courseId) return;
-    await run("transcribe", () => transcribeFile(courseId, video));
+  async function startUpload() {
+    if (!file) return;
+    await run("upload", async () => {
+      const created = await api("/api/training/authoring/video-uploads", {
+        method: "POST",
+        json: { fileName: file.name, size: file.size },
+      });
+      // ここで画面のアドレスにテストの番号を入れる(待ち時間の入力欄が使えるようになる)
+      setCourseId(created.courseId);
+      router.replace(`/training/portal/video-new?courseId=${created.courseId}`);
+      setUploadProgress(0);
+      await Promise.all([tusUpload(file, created.uploadLink, setUploadProgress), stageAudio(created.courseId, file)]);
+      setUploadProgress(null);
+      await loadPipeline(created.courseId);
+      await loadVideo(created.courseId);
+      setMessage({
+        type: "success",
+        text: "送信が終わりました。ここから先はAIが自動で進めるので、この画面を閉じても大丈夫です。終わったらメールでお知らせします。",
+      });
+    });
   }
 
-  // ---- 2. 内容
+  /** 開き直したとき・送信が途中で止まったとき: 同じファイルを選び直して、続きから送る */
+  async function resumeUpload(videoFile: File) {
+    if (!courseId) return;
+    await run("upload", async () => {
+      const tasks: Promise<void>[] = [stageAudio(courseId, videoFile)];
+      if (job?.uploadLink && !video?.ready) {
+        setUploadProgress(0);
+        tasks.push(tusUpload(videoFile, job.uploadLink, setUploadProgress));
+      }
+      await Promise.all(tasks);
+      setUploadProgress(null);
+      await loadPipeline(courseId);
+      await loadVideo(courseId);
+      setMessage({
+        type: "success",
+        text: "送信が終わりました。ここから先はAIが自動で進めるので、この画面を閉じても大丈夫です。",
+      });
+    });
+  }
+
+  // ---- 2. 自動作業
+  async function startPipeline(mode: "fresh" | "resume") {
+    if (!courseId || !detail) return;
+    if (
+      mode === "fresh" &&
+      detail.course.outline.length > 0 &&
+      !confirm("知識ポイントから作り直します。今ある問題はすべて消えます。作り直しますか？")
+    ) {
+      return;
+    }
+    await run("pipeline", async () => {
+      await api(`/api/training/authoring/courses/${courseId}/pipeline`, { method: "PATCH", json: { pointCount } });
+      await api(`/api/training/authoring/courses/${courseId}/pipeline/start`, { method: "POST", json: { mode } });
+      await loadPipeline(courseId);
+      await loadCourse(courseId);
+      setMessage({ type: "success", text: "AIの自動作業を始めました。この画面を閉じても進みます。終わったらメールでお知らせします。" });
+    });
+  }
+
+  async function retryPipeline() {
+    if (!courseId) return;
+    await run("pipeline", async () => {
+      await api(`/api/training/authoring/courses/${courseId}/pipeline/retry`, { method: "POST" });
+      await loadPipeline(courseId);
+      setMessage({ type: "success", text: "止まったところから、もう一度始めました(1分ほどで動き出します)。" });
+    });
+  }
+
+  // ---- 待っている間に入れておくこと
+  function editSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+    setSettingsDirty(true);
+  }
+
+  async function saveSettings() {
+    if (!courseId) return;
+    await runExtra("settings", async () => {
+      await api(`/api/training/authoring/courses/${courseId}/pipeline`, {
+        method: "PATCH",
+        json: { ...settings, dueDate: settings.dueDate || null, pointCount, inviteeIds },
+      });
+      setSettingsDirty(false);
+      return "保存しました。";
+    });
+  }
+
   async function uploadPdf(pdf: File) {
     if (!courseId) return;
-    await run("pdf", async () => {
+    await runExtra("pdf", async () => {
       const form = new FormData();
       form.append("file", pdf);
       await api(`/api/training/authoring/courses/${courseId}/source`, { method: "POST", form });
       await loadCourse(courseId);
-      setMessage({ type: "success", text: `「${pdf.name}」を読み込みました。` });
+      return `「${pdf.name}」を読み込みました。`;
     });
   }
 
   async function saveScript() {
-    if (!courseId || !detail || !script.trim()) return;
-    await run("script", async () => {
-      const merged = [detail.course.source_notes.trim(), `## 原稿\n\n${script.trim()}`].filter(Boolean).join("\n\n");
+    if (!courseId || !script.trim()) return;
+    await runExtra("script", async () => {
+      const current = await loadCourse(courseId);
+      const merged = [current.course.source_notes.trim(), `## 原稿\n\n${script.trim()}`].filter(Boolean).join("\n\n");
       await api(`/api/training/authoring/courses/${courseId}`, { method: "PATCH", json: { sourceNotes: merged } });
       setScript("");
       await loadCourse(courseId);
-      setMessage({ type: "success", text: "原稿を読み込みました。" });
+      return "原稿を読み込みました。";
     });
+  }
+
+  async function addToCurriculum() {
+    if (!courseId) return;
+    await runExtra("curriculum", async () => {
+      let target = curriculumId;
+      if (target === "new") {
+        if (!newCurriculumName.trim()) throw new Error("カリキュラム名を入力してください。");
+        const created = await api("/api/training/authoring/curricula", {
+          method: "POST",
+          json: { name: newCurriculumName.trim() },
+        });
+        target = created.curriculumId;
+      }
+      if (!target) throw new Error("カリキュラムを選んでください。");
+      await api(`/api/training/authoring/curricula/${target}/courses`, {
+        method: "POST",
+        json: { courseId, dayLabel: dayLabel.trim() || null },
+      });
+      await loadCurricula();
+      setCurriculumId("");
+      setNewCurriculumName("");
+      setDayLabel("");
+      return "カリキュラムに入れました。";
+    });
+  }
+
+  function toggleInvitee(id: string) {
+    setInviteeIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setSettingsDirty(true);
   }
 
   // ---- 3. タイトル・説明
@@ -343,7 +545,7 @@ function VideoNewPageInner() {
       setThumb({ headline: pkg.thumbnail.headline, subline: pkg.thumbnail.subline, keywords });
       setThumbSaved(false);
       await loadCourse(courseId);
-      setMessage({ type: "success", text: "AIがタイトル・説明文・サムネイルの文言を作り、Vimeo にも反映しました。" });
+      setMessage({ type: "success", text: "AIがタイトル・説明文・サムネイルの文言を作り直し、Vimeo にも反映しました。" });
     });
   }
 
@@ -372,81 +574,31 @@ function VideoNewPageInner() {
     });
   }
 
-  // ---- 5. テスト
-  /**
-   * fresh: 知識ポイントから作り直す / resume: 問題がまだの知識ポイントだけ作る(途中で止まったときの続き)
-   */
-  async function generateTest(mode: "fresh" | "resume") {
-    if (!courseId || !detail) return;
-    if (
-      mode === "fresh" &&
-      detail.course.outline.length > 0 &&
-      !confirm("知識ポイントから作り直します。今ある問題はすべて消えます。作り直しますか？")
-    ) {
-      return;
-    }
-    await run("test", async () => {
-      let current = detail;
-      if (mode === "fresh") {
-        setGenProgress({ done: 0, total: 0, label: "知識ポイントを考えています" });
-        const proposal = await api(`/api/training/authoring/courses/${courseId}/outline`, {
-          method: "POST",
-          json: { pointCount },
-        });
-        await api(`/api/training/authoring/courses/${courseId}`, { method: "PATCH", json: { outline: proposal.points } });
-        current = await loadCourse(courseId);
-      }
-      const points = current.course.outline;
-      const todo = points.filter((p) => !current.questions.some((q) => q.group_key === p.key));
-      for (let i = 0; i < todo.length; i++) {
-        setGenProgress({ done: points.length - todo.length + i, total: points.length, label: todo[i].label });
-        await api(`/api/training/authoring/courses/${courseId}/points/${todo[i].key}/generate`, {
-          method: "POST",
-          json: {},
-        });
-        await loadCourse(courseId);
-      }
-      setGenProgress(null);
-      await loadCourse(courseId);
-      setMessage({ type: "success", text: `テストができました(知識ポイント${points.length}個)。次は手順6で問題を確認して配布します。` });
-    });
-    setGenProgress(null);
-  }
-
-  // ---- 6. 配布
+  // ---- 5. 配布
   async function publish() {
     if (!courseId) return;
     if (!confirm("配布を始めると、このテストは編集できなくなります。配布しますか？")) return;
     await run("publish", async () => {
-      await api(`/api/training/authoring/courses/${courseId}/publish`, { method: "POST" });
-      await loadCourse(courseId);
-      setMessage({ type: "success", text: "配布を始めました。最後に手順7でカリキュラムに入れてください。" });
-    });
-  }
-
-  // ---- 7. カリキュラム
-  async function addToCurriculum() {
-    if (!courseId) return;
-    await run("curriculum", async () => {
-      let target = curriculumId;
-      if (target === "new") {
-        if (!newCurriculumName.trim()) throw new Error("カリキュラム名を入力してください。");
-        const created = await api("/api/training/authoring/curricula", {
-          method: "POST",
-          json: { name: newCurriculumName.trim() },
+      if (settingsDirty) {
+        await api(`/api/training/authoring/courses/${courseId}/pipeline`, {
+          method: "PATCH",
+          json: { ...settings, dueDate: settings.dueDate || null, pointCount, inviteeIds },
         });
-        target = created.curriculumId;
+        setSettingsDirty(false);
       }
-      if (!target) throw new Error("カリキュラムを選んでください。");
-      await api(`/api/training/authoring/curricula/${target}/courses`, { method: "POST", json: { courseId } });
-      await loadCurricula();
-      setCurriculumId(target);
-      setNewCurriculumName("");
-      setMessage({ type: "success", text: "カリキュラムに入れました。" });
+      const res = await api(`/api/training/authoring/courses/${courseId}/publish`, { method: "POST" });
+      await loadCourse(courseId);
+      setMessage({
+        type: "success",
+        text: res.invited
+          ? `配布を始め、選んでおいた${res.invited}人を招待しました。`
+          : "配布を始めました。受講者の招待は、管理画面の「研修」から行えます。",
+      });
     });
   }
 
   const notes = detail?.course.source_notes ?? "";
+  const hasTranscript = notes.includes("## 動画の文字起こし");
   const questionCount = detail?.questions.length ?? 0;
   const pointsWithQuestions = detail
     ? detail.course.outline.filter((p) => detail.questions.some((q) => q.group_key === p.key)).length
@@ -455,29 +607,54 @@ function VideoNewPageInner() {
   const inCurricula = curricula.filter((c) => c.items.some((i) => i.courseId === courseId));
   const disabled = busy !== null;
   const published = detail?.course.status === "active";
-  const locked = published; // 配布中のテストは編集できない
   const remainingPoints = detail ? detail.course.outline.length - pointsWithQuestions : 0;
+  const uploading = busy === "upload";
+  const staging = job?.status === "staging";
 
-  // 各手順が済んだか。開き直しても分かるよう、保存された内容と Vimeo の状態から判断する
+  // 各手順が済んだか。開き直しても分かるよう、保存された内容と Vimeo・自動作業の状態から判断する
   const steps: { n: number; title: string; done: boolean }[] = [
-    { n: 1, title: "動画をアップロード", done: !!courseId },
-    { n: 2, title: "動画の内容をAIに渡す", done: !!notes.trim() },
+    { n: 1, title: "動画をアップロード", done: !!courseId && !staging && !uploading },
+    { n: 2, title: "AIの自動作業", done: testDone },
     { n: 3, title: "タイトル・説明文", done: !!detail?.course.description },
     { n: 4, title: "サムネイル", done: thumbSaved || !!video?.customThumbnail },
-    { n: 5, title: "テストを作る", done: testDone },
-    { n: 6, title: "問題を確認して配布", done: published },
-    { n: 7, title: "カリキュラムに入れる", done: inCurricula.length > 0 },
+    { n: 5, title: "問題を確認して配布", done: published },
   ];
   const nextStep = steps.find((st) => !st.done) ?? null;
-  const goTo = (n: number) =>
-    document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const goTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  const stageLabel = (() => {
+    if (!job) return null;
+    const rows: { label: string; state: "done" | "now" | "wait"; detail?: string }[] = [];
+    const order = ["transcribe", "package", "outline", "questions", "done"];
+    const at = order.indexOf(job.step);
+    const state = (i: number): "done" | "now" | "wait" => (at > i ? "done" : at === i ? "now" : "wait");
+    if (job.chunkTotal > 0 || job.step === "transcribe") {
+      rows.push({
+        label: "動画の文字起こし",
+        state: state(0),
+        detail: job.chunkTotal ? `${job.chunkDone} / ${job.chunkTotal} 分` : undefined,
+      });
+    }
+    rows.push({ label: "タイトル・説明文・サムネイルの文言", state: state(1) });
+    rows.push({ label: "知識ポイントを決める", state: state(2) });
+    rows.push({
+      label: "問題を作る",
+      state: state(3),
+      detail: job.pointTotal ? `${job.pointDone} / ${job.pointTotal} ポイント` : undefined,
+    });
+    return rows;
+  })();
+
+  const filteredEmployees = (employees ?? []).filter(
+    (e) => !employeeFilter.trim() || e.name.includes(employeeFilter.trim()) || inviteeIds.includes(e.id)
+  );
 
   return (
     <main className="page page-wide">
       <div className="page-header">
         <h1>研修動画から研修を作る</h1>
         <p>
-          この画面だけで、動画のアップロードから配布・カリキュラムへの追加まで、上から順に7つの手順で進めます。途中で閉じても、ポータルのトップの「動画の手順を続ける」から続きに戻れます。
+          動画をアップロードすると、文字起こし・タイトル・テストづくりまでAIが自動で進めます。送信が終われば画面を閉じても大丈夫です。待っている間に、伝えたいことや招待する人を入れておけます。
           <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
             ポータルのトップへ戻る
           </a>
@@ -492,7 +669,7 @@ function VideoNewPageInner() {
               <button
                 key={st.n}
                 type="button"
-                onClick={() => goTo(st.n)}
+                onClick={() => goTo(`step-${st.n}`)}
                 className="btn btn-outline btn-sm"
                 style={{
                   borderColor: st.done ? "var(--color-success, #1a7f37)" : nextStep?.n === st.n ? "#e53935" : undefined,
@@ -503,13 +680,22 @@ function VideoNewPageInner() {
               </button>
             ))}
           </div>
-          {nextStep ? (
-            <button type="button" className="btn btn-primary" onClick={() => goTo(nextStep.n)}>
+          {(nextStep?.n === 2 && jobActive) || uploading ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ alignSelf: "center" }}>
+                {uploading ? "⏳ 送信中です(画面は開いたまま)。待っている間に:" : "⏳ AIが作業中です。待っている間に:"}
+              </span>
+              <button type="button" className="btn btn-primary" onClick={() => goTo("extras")}>
+                伝えたいこと・招待する人などを入れておく
+              </button>
+            </div>
+          ) : nextStep ? (
+            <button type="button" className="btn btn-primary" onClick={() => goTo(`step-${nextStep.n}`)}>
               次にやること: {nextStep.n}. {nextStep.title} へ移動
             </button>
           ) : (
             <p style={{ margin: 0, color: "var(--color-success, #1a7f37)", fontWeight: 600 }}>
-              🎉 すべて済みました。カリキュラムの受講者の招待は、管理画面の「研修」→「カリキュラム」から行います。
+              🎉 すべて済みました。
             </p>
           )}
         </div>
@@ -520,26 +706,59 @@ function VideoNewPageInner() {
           {message.text}
         </div>
       )}
-      {genProgress && (
-        <div className="alert alert-info" style={{ position: "sticky", top: 8, zIndex: 5 }}>
-          {genProgress.total === 0
-            ? "AIが知識ポイントを考えています…(1分ほどかかります。この画面を閉じないでください)"
-            : `問題を作成中… ${genProgress.done + 1} / ${genProgress.total}「${genProgress.label}」(1つあたり30秒〜1分。この画面を閉じないでください)`}
-        </div>
-      )}
 
       {/* 1. アップロード */}
       <div className="section" id="step-1">
-        <StepTitle n={1} title="動画をアップロードする" done={!!courseId} />
+        <StepTitle n={1} title="動画をアップロードする" done={!!courseId && !staging && !uploading} />
         <div className="card">
-          {courseId ? (
+          {uploading ? (
+            <>
+              {uploadProgress !== null && (
+                <div style={{ marginBottom: 12 }}>
+                  <Bar ratio={uploadProgress} />
+                  <p className="text-muted" style={{ fontSize: 13, marginTop: 6 }}>
+                    動画を Vimeo に送信中 {Math.round(uploadProgress * 100)}%
+                  </p>
+                </div>
+              )}
+              {stageProgress && (
+                <div style={{ marginBottom: 12 }}>
+                  <Bar ratio={stageProgress.total ? stageProgress.done / stageProgress.total : 0} />
+                  <p className="text-muted" style={{ fontSize: 13, marginTop: 6 }}>
+                    {stageProgress.total === 0
+                      ? "動画から音声を取り出しています…"
+                      : `文字起こし用の音声を送信中 ${stageProgress.done} / ${stageProgress.total} 分`}
+                  </p>
+                </div>
+              )}
+              <p style={{ margin: 0, fontWeight: 600 }}>
+                送信が終わるまで、この画面を開いたままにしてください。待っている間に、下の「待っている間に入れておくこと」を入力できます。
+              </p>
+            </>
+          ) : courseId && staging ? (
+            <>
+              <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                送信が途中で止まっています。アップロードしたものと同じ動画ファイルを選ぶと、続きから送ります。
+              </div>
+              <input
+                type="file"
+                accept="video/*"
+                disabled={disabled}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) resumeUpload(f);
+                  e.target.value = "";
+                }}
+              />
+            </>
+          ) : courseId ? (
             <>
               <p style={{ marginBottom: 4 }}>動画は Vimeo に登録済みです。</p>
               <p className="text-muted" style={{ marginBottom: 0, fontSize: 13 }}>
                 {video
                   ? video.ready
                     ? `✅ 再生できる状態です(長さ ${Math.round(video.durationSec / 60)}分)。`
-                    : "⏳ Vimeo で動画を変換しています(長い動画は数十分かかります)。このまま次の手順に進めます。"
+                    : "⏳ Vimeo で動画を変換しています(長い動画は数十分かかります)。そのまま待っていて大丈夫です。"
                   : "Vimeo の状態を確認しています…"}
                 {video?.link && (
                   <>
@@ -562,24 +781,8 @@ function VideoNewPageInner() {
                   disabled={disabled}
                 />
               </div>
-              {uploadProgress !== null && (
-                <div style={{ marginBottom: 12 }}>
-                  <div style={{ height: 8, background: "#e5e7eb", borderRadius: 4, overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: `${Math.round(uploadProgress * 100)}%`,
-                        height: "100%",
-                        background: "var(--color-primary, #1d4ed8)",
-                      }}
-                    />
-                  </div>
-                  <p className="text-muted" style={{ fontSize: 13, marginTop: 6 }}>
-                    送信中 {Math.round(uploadProgress * 100)}%(この画面を閉じないでください)
-                  </p>
-                </div>
-              )}
               <button className="btn btn-primary" onClick={startUpload} disabled={disabled || !file}>
-                {busy === "upload" ? "アップロード中..." : "アップロードを始める"}
+                アップロードを始める
               </button>
             </>
           )}
@@ -588,121 +791,332 @@ function VideoNewPageInner() {
 
       {courseId && detail && (
         <>
-          {/* 2. 文字起こし */}
+          {/* 2. 自動作業 */}
           <div className="section" id="step-2">
-            <StepTitle n={2} title="動画の音声を文字起こしする" done={notes.includes("## 動画の文字起こし")} />
+            <StepTitle n={2} title="AIの自動作業(画面を閉じても進みます)" done={testDone} />
             <div className="card">
-              <p className="text-muted" style={{ fontSize: 13 }}>
-                AIは動画を直接見られないため、動画の音声を文字にして渡します。アップロードのあとに自動で始まります(30分の動画で数分)。
+              {published ? (
+                <p style={{ margin: 0 }}>
+                  ✅ 配布中です(知識ポイント {detail.course.outline.length}個・問題 {questionCount}問)。
+                </p>
+              ) : staging || uploading ? (
+                <p className="text-muted" style={{ margin: 0 }}>
+                  送信が終わると、文字起こし → タイトル・説明文 → 知識ポイント → 問題の順に、AIが自動で進めます。
+                </p>
+              ) : job && job.status !== "ready" ? (
+                <>
+                  {job.status === "failed" ? (
+                    <div className="alert alert-error" style={{ marginBottom: 12 }}>
+                      止まりました: {job.error}
+                      <div style={{ marginTop: 8 }}>
+                        <button className="btn btn-primary btn-sm" onClick={retryPipeline} disabled={disabled}>
+                          もう一度やってみる
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p style={{ marginTop: 0 }}>
+                      ⏳ AIが作業中です。画面を閉じても進みます。終わったらメールでお知らせします。
+                      {job.error && job.attempts > 0 && (
+                        <span className="text-muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
+                          (一度うまくいかなかったので、自動でやり直しています: {job.error})
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  <ul style={{ listStyle: "none", paddingLeft: 0, margin: 0 }}>
+                    {stageLabel?.map((r) => (
+                      <li key={r.label} style={{ padding: "4px 0" }}>
+                        {r.state === "done" ? "✅" : r.state === "now" ? (job.status === "failed" ? "⚠️" : "⏳") : "⬜"} {r.label}
+                        {r.detail && <span className="text-muted"> ({r.detail})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  {testDone ? (
+                    <p style={{ marginTop: 0 }}>
+                      ✅ 知識ポイント {detail.course.outline.length}個・問題 {questionCount}問ができています。
+                    </p>
+                  ) : detail.course.outline.length > 0 && remainingPoints > 0 ? (
+                    <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                      問題は {pointsWithQuestions} / {detail.course.outline.length} ポイントまでできています。残りもAIに任せられます(画面を閉じても進みます)。
+                    </div>
+                  ) : !notes.trim() ? (
+                    <div className="field">
+                      <label>動画の文字起こしがまだです。アップロードしたものと同じ動画ファイルを選んでください</label>
+                      <input
+                        type="file"
+                        accept="video/*"
+                        disabled={disabled}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f && courseId) run("stage", () => stageAudio(courseId, f).then(() => loadPipeline(courseId).then(() => undefined)));
+                          e.target.value = "";
+                        }}
+                      />
+                      {stageProgress && (
+                        <p className="text-muted" style={{ fontSize: 13 }}>
+                          {stageProgress.total === 0
+                            ? "動画から音声を取り出しています…"
+                            : `音声を送信中 ${stageProgress.done} / ${stageProgress.total} 分(終わるまで画面を開いたままに)`}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                  {notes.trim() && (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      {detail.course.outline.length > 0 && remainingPoints > 0 && (
+                        <button className="btn btn-primary" onClick={() => startPipeline("resume")} disabled={disabled}>
+                          残り{remainingPoints}ポイントの問題をAIに任せる
+                        </button>
+                      )}
+                      {detail.course.outline.length === 0 && (
+                        <button className="btn btn-primary" onClick={() => startPipeline("fresh")} disabled={disabled}>
+                          AIにテストを作ってもらう
+                        </button>
+                      )}
+                      {detail.course.outline.length > 0 && (
+                        <button className="btn btn-outline btn-sm" onClick={() => startPipeline("fresh")} disabled={disabled}>
+                          知識ポイントから作り直す
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 待っている間に入れておくこと */}
+          <div className="section" id="extras">
+            <StepTitle n="" title="待っている間に入れておくこと(どれも任意)" />
+            <div className="card">
+              <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                送信中・AIの作業中でも入力できます。早めに入れるほど、AIの仕上がりに反映されます。
               </p>
-              {transcribeProgress ? (
-                <div style={{ marginBottom: 12 }}>
-                  <div style={{ height: 8, background: "#e5e7eb", borderRadius: 4, overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: transcribeProgress.total ? `${Math.round((transcribeProgress.done / transcribeProgress.total) * 100)}%` : "3%",
-                        height: "100%",
-                        background: "var(--color-primary, #1d4ed8)",
-                      }}
+              {extraMessage && (
+                <div className={`alert ${extraMessage.type === "error" ? "alert-error" : "alert-success"}`}>{extraMessage.text}</div>
+              )}
+              {!settingsLoaded ? (
+                <p className="text-muted">読み込み中...</p>
+              ) : (
+                <>
+                  <p style={{ fontWeight: 700, marginBottom: 4 }}>AIへの指示</p>
+                  <div className="field">
+                    <label>この研修で一番伝えたいこと(タイトル・説明文・問題の軸になります)</label>
+                    <textarea
+                      rows={3}
+                      placeholder="例: 金利が上がっても、数字とライフプランで示せばお客様は判断できる"
+                      value={settings.keyMessage}
+                      onChange={(e) => editSetting("keyMessage", e.target.value)}
                     />
                   </div>
-                  <p className="text-muted" style={{ fontSize: 13, marginTop: 6 }}>
-                    {transcribeProgress.total === 0
-                      ? "動画から音声を取り出しています…"
-                      : `文字起こし中 ${transcribeProgress.done} / ${transcribeProgress.total} 分(この画面を閉じないでください)`}
-                  </p>
-                </div>
-              ) : notes.includes("## 動画の文字起こし") ? (
-                <p style={{ marginTop: 0 }}>✅ 文字起こしが済んでいます。</p>
-              ) : (
-                <div className="field">
-                  <label>動画ファイルを選ぶと、文字起こしを始めます(アップロードしたものと同じファイル)</label>
-                  <input
-                    type="file"
-                    accept="video/*"
-                    disabled={disabled}
-                    onChange={(e) => {
-                      const video = e.target.files?.[0];
-                      if (video) transcribeAgain(video);
-                      e.target.value = "";
-                    }}
-                  />
-                </div>
-              )}
-
-              <button className="btn btn-outline btn-sm" onClick={() => setShowExtra(!showExtra)} disabled={disabled}>
-                {showExtra ? "▲ 補足資料を閉じる" : "▼ 補足資料を足す(任意)"}
-              </button>
-              {showExtra && (
-                <div style={{ marginTop: 12 }}>
-                  <p className="text-muted" style={{ fontSize: 13 }}>
-                    スライドや原稿があれば、数字や用語の正確さが上がります。無くても先へ進めます。
-                  </p>
                   <div className="field">
-                    <label>スライドなどのPDF(10MBまで。ページが多いと2〜3分かかります)</label>
+                    <label>用語集(社内用語・商品名・人名など。文字起こしの聞き間違いが減ります。文字起こしが始まる前に入れてください)</label>
+                    <textarea
+                      rows={2}
+                      placeholder="例: アルファFP、マネソル、団信、フラット35、変動金利"
+                      value={settings.glossary}
+                      onChange={(e) => editSetting("glossary", e.target.value)}
+                    />
+                  </div>
+                  {!testDone && !published && (
+                    <div className="field">
+                      <label>
+                        知識ポイントの数:
+                        <select
+                          value={pointCount}
+                          onChange={(e) => {
+                            setPointCount(Number(e.target.value));
+                            setSettingsDirty(true);
+                          }}
+                          style={{ marginLeft: 8, width: "auto" }}
+                        >
+                          {[5, 8, 10, 12, 15, 20].map((n) => (
+                            <option key={n} value={n}>
+                              {n}個前後
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label>ロープレの判定観点(この研修のあとのロープレで、指導者が見るところ)</label>
+                    <textarea
+                      rows={3}
+                      placeholder={"例:\n・金利上昇の影響を数字で示せたか\n・お客様の不安を先に聞けたか"}
+                      value={settings.roleplayPoints}
+                      onChange={(e) => editSetting("roleplayPoints", e.target.value)}
+                    />
+                  </div>
+
+                  <p style={{ fontWeight: 700, marginBottom: 4, marginTop: 16 }}>受講者</p>
+                  <div className="field">
+                    <label>受講の期限</label>
+                    <input
+                      type="date"
+                      value={settings.dueDate}
+                      onChange={(e) => editSetting("dueDate", e.target.value)}
+                      style={{ width: "auto" }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>招待する人(配布を始めたときに招待します。{inviteeIds.length}人選択中)</label>
+                    <input
+                      type="text"
+                      placeholder="名前で絞り込む"
+                      value={employeeFilter}
+                      onChange={(e) => setEmployeeFilter(e.target.value)}
+                      style={{ marginBottom: 8 }}
+                    />
+                    <div style={{ maxHeight: 200, overflowY: "auto", border: "1px solid #e5e7eb", borderRadius: 6, padding: 8 }}>
+                      {employees === null ? (
+                        <span className="text-muted">読み込み中...</span>
+                      ) : filteredEmployees.length === 0 ? (
+                        <span className="text-muted">該当する社員がいません</span>
+                      ) : (
+                        filteredEmployees.map((e) => (
+                          <label key={e.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 0", fontWeight: 400 }}>
+                            <input
+                              type="checkbox"
+                              checked={inviteeIds.includes(e.id)}
+                              onChange={() => toggleInvitee(e.id)}
+                              style={{ width: "auto" }}
+                            />
+                            {e.name}
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  <button className="btn btn-primary" onClick={saveSettings} disabled={extraBusy !== null || !settingsDirty}>
+                    {extraBusy === "settings" ? "保存中..." : settingsDirty ? "ここまでの入力を保存" : "保存済み"}
+                  </button>
+
+                  <p style={{ fontWeight: 700, marginBottom: 4, marginTop: 20 }}>カリキュラム</p>
+                  {inCurricula.length > 0 && (
+                    <p style={{ marginTop: 0 }}>
+                      ✅ 入っているカリキュラム:{" "}
+                      {inCurricula
+                        .map((c) => {
+                          const item = c.items.find((i) => i.courseId === courseId);
+                          return `「${c.name}」${item?.dayLabel ? `(${item.dayLabel})` : ""}`;
+                        })
+                        .join("、")}
+                    </p>
+                  )}
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <select value={curriculumId} onChange={(e) => setCurriculumId(e.target.value)} style={{ width: "auto" }}>
+                      <option value="">カリキュラムを選ぶ</option>
+                      {curricula.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}({c.items.length}本)
+                        </option>
+                      ))}
+                      <option value="new">+ 新しいカリキュラムを作る</option>
+                    </select>
+                    {curriculumId === "new" && (
+                      <input
+                        type="text"
+                        placeholder="例: 不動産営業 新人研修"
+                        value={newCurriculumName}
+                        onChange={(e) => setNewCurriculumName(e.target.value)}
+                        style={{ flex: "1 1 220px" }}
+                      />
+                    )}
+                    <input
+                      type="text"
+                      placeholder="何日目(例: 3日目)"
+                      value={dayLabel}
+                      onChange={(e) => setDayLabel(e.target.value)}
+                      style={{ width: 150 }}
+                    />
+                    <button className="btn btn-outline btn-sm" onClick={addToCurriculum} disabled={extraBusy !== null || !curriculumId}>
+                      {extraBusy === "curriculum" ? "追加中..." : "カリキュラムに入れる"}
+                    </button>
+                  </div>
+                  <p className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>
+                    受講者に表示されるのは配布を始めてから。並び順は <a href="/training/portal/curricula">カリキュラムの管理</a> で変えられます。
+                  </p>
+
+                  <p style={{ fontWeight: 700, marginBottom: 4, marginTop: 20 }}>補足資料(数字や用語が正確になります)</p>
+                  <div className="field">
+                    <label>スライドなどのPDF(10MBまで。読み込みに2〜3分)</label>
                     <input
                       type="file"
                       accept="application/pdf"
-                      disabled={disabled}
+                      disabled={extraBusy !== null}
                       onChange={(e) => {
                         const pdf = e.target.files?.[0];
                         if (pdf) uploadPdf(pdf);
                         e.target.value = "";
                       }}
                     />
-                    {busy === "pdf" && <p className="text-muted" style={{ fontSize: 13 }}>PDFを読んでいます…(2〜3分)</p>}
+                    {extraBusy === "pdf" && <p className="text-muted" style={{ fontSize: 13 }}>PDFを読んでいます…(2〜3分)</p>}
                   </div>
                   <div className="field">
                     <label>読み上げ原稿・補足(貼り付け)</label>
-                    <textarea rows={4} value={script} onChange={(e) => setScript(e.target.value)} disabled={disabled} />
+                    <textarea rows={3} value={script} onChange={(e) => setScript(e.target.value)} />
                     <button
                       className="btn btn-outline btn-sm"
                       style={{ marginTop: 8 }}
                       onClick={saveScript}
-                      disabled={disabled || !script.trim()}
+                      disabled={extraBusy !== null || !script.trim()}
                     >
-                      {busy === "script" ? "保存中..." : "原稿を読み込む"}
+                      {extraBusy === "script" ? "保存中..." : "原稿を読み込む"}
                     </button>
                   </div>
-                </div>
+                  <p className="text-muted" style={{ fontSize: 12, marginBottom: 0 }}>
+                    {notes.trim()
+                      ? `AIに渡す内容: 約${notes.length.toLocaleString()}文字${hasTranscript ? "(動画の文字起こしを含む)" : ""}`
+                      : "AIに渡す内容: まだありません(文字起こしが終わると入ります)"}
+                  </p>
+                </>
               )}
-              <p className="text-muted" style={{ fontSize: 13, marginBottom: 0, marginTop: 12 }}>
-                {notes.trim() ? `AIに渡す内容: 約${notes.length.toLocaleString()}文字` : "まだ何も読み込んでいません。"}
-              </p>
             </div>
           </div>
 
           {/* 3. タイトル・説明 */}
           <div className="section" id="step-3">
-            <StepTitle n={3} title="AIがタイトルと説明文を作る" />
+            <StepTitle n={3} title="タイトルと説明文を確認する" done={!!detail.course.description} />
             <div className="card">
-              <button className="btn btn-primary" onClick={generatePackage} disabled={disabled || !notes.trim()}>
-                {busy === "package" ? "AIが作成中...(30秒ほど)" : "AIで作る"}
-              </button>
-              <div className="field" style={{ marginTop: 16 }}>
+              {!detail.course.description && (
+                <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>AIの自動作業で作られます。できたら確認してください。</p>
+              )}
+              <div className="field">
                 <label>タイトル</label>
-                <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} disabled={disabled} />
+                <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} disabled={disabled || published} />
               </div>
               <div className="field">
                 <label>説明文(Vimeo と受講ページに表示されます)</label>
-                <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} disabled={disabled} />
+                <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} disabled={disabled || published} />
               </div>
               <div className="field">
                 <label>受講対象者</label>
-                <input type="text" value={targetAudience} onChange={(e) => setTargetAudience(e.target.value)} disabled={disabled} />
+                <input type="text" value={targetAudience} onChange={(e) => setTargetAudience(e.target.value)} disabled={disabled || published} />
               </div>
-              <button className="btn btn-outline btn-sm" onClick={saveText} disabled={disabled || !title.trim()}>
-                {busy === "text" ? "保存中..." : "手直しを保存して Vimeo に反映"}
-              </button>
+              {!published && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-primary btn-sm" onClick={saveText} disabled={disabled || !title.trim()}>
+                    {busy === "text" ? "保存中..." : "手直しを保存して Vimeo に反映"}
+                  </button>
+                  <button className="btn btn-outline btn-sm" onClick={generatePackage} disabled={disabled || !notes.trim() || jobActive}>
+                    {busy === "package" ? "AIが作成中...(30秒ほど)" : "AIで作り直す"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
           {/* 4. サムネイル */}
           <div className="section" id="step-4">
-            <StepTitle n={4} title="サムネイルを作る" done={thumbSaved || !!video?.customThumbnail} />
+            <StepTitle n={4} title="サムネイルを設定する" done={thumbSaved || !!video?.customThumbnail} />
             <div className="card">
-              <p className="text-muted" style={{ fontSize: 13 }}>
-                手順3の「AIで作る」で、サムネイルの文言もAIが作ります。文言を直すと、その場で画像が変わります。
+              <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                文言はAIが入れておきます。直すとその場で画像が変わります。よければ下のボタンを押すだけです。
               </p>
               <canvas
                 ref={canvasRef}
@@ -758,75 +1172,14 @@ function VideoNewPageInner() {
             </div>
           </div>
 
-          {/* 5. テスト */}
+          {/* 5. 確認・配布 */}
           <div className="section" id="step-5">
-            <StepTitle n={5} title="AIがテストを作る" done={testDone} />
-            <div className="card">
-              <p className="text-muted" style={{ fontSize: 13 }}>
-                読み込んだ内容から、AIが知識ポイントを決めて、ポイントごとに問題を作ります。1ポイントに30秒〜1分かかります。作成中はこの画面を開いたままにしてください。
-              </p>
-              {locked ? (
-                <p style={{ margin: 0 }}>配布中のため変更できません(知識ポイント {detail.course.outline.length}個・問題 {questionCount}問)。</p>
-              ) : busy === "test" ? (
-                <p style={{ margin: 0 }}>
-                  ⏳ テストを作っています({pointsWithQuestions} / {detail.course.outline.length || "?"} ポイント済み)。終わるまでこの画面を開いたままにしてください。
-                </p>
-              ) : detail.course.outline.length > 0 && remainingPoints > 0 ? (
-                <>
-                  <div className="alert alert-info" style={{ marginBottom: 12 }}>
-                    問題の作成が途中で止まっています({pointsWithQuestions} / {detail.course.outline.length} ポイント済み)。続きから作れます。
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button className="btn btn-primary" onClick={() => generateTest("resume")} disabled={disabled}>
-                      {busy === "test" ? "作成中..." : `残り${remainingPoints}ポイントの問題を作る`}
-                    </button>
-                    <button className="btn btn-outline btn-sm" onClick={() => generateTest("fresh")} disabled={disabled}>
-                      知識ポイントから作り直す
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <label style={{ fontSize: 14 }}>
-                    知識ポイントの数:
-                    <select
-                      value={pointCount}
-                      onChange={(e) => setPointCount(Number(e.target.value))}
-                      disabled={disabled}
-                      style={{ marginLeft: 8, width: "auto" }}
-                    >
-                      {[5, 8, 10, 12, 15, 20].map((n) => (
-                        <option key={n} value={n}>
-                          {n}個前後
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    className={`btn ${testDone ? "btn-outline btn-sm" : "btn-primary"}`}
-                    onClick={() => generateTest("fresh")}
-                    disabled={disabled || !notes.trim()}
-                  >
-                    {busy === "test" ? "作成中..." : testDone ? "知識ポイントから作り直す" : "AIでテストを作る"}
-                  </button>
-                </div>
-              )}
-              {testDone && (
-                <p style={{ marginTop: 12, marginBottom: 0 }}>
-                  ✅ 知識ポイント {detail.course.outline.length}個・問題 {questionCount}問ができています。次は手順6へ。
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* 6. 確認・配布 */}
-          <div className="section" id="step-6">
-            <StepTitle n={6} title="問題を確認して配布する" done={published} />
+            <StepTitle n={5} title="問題を確認して配布する" done={published} />
             <div className="card">
               {published ? (
                 <p style={{ margin: 0 }}>✅ 配布中です。受講者は動画を最後まで見てからテストを受けます。</p>
               ) : !testDone ? (
-                <p className="text-muted" style={{ margin: 0 }}>先に手順5でテストを作ってください。</p>
+                <p className="text-muted" style={{ margin: 0 }}>AIの自動作業でテストができると、ここで配布できます。</p>
               ) : (
                 <>
                   <ol style={{ paddingLeft: 20, marginTop: 0 }}>
@@ -843,52 +1196,16 @@ function VideoNewPageInner() {
                         問題を見る・直す(別のタブで開きます)
                       </a>
                     </li>
-                    <li>よければ配布を始める(配布後は編集できません)</li>
+                    <li>
+                      よければ配布を始める(配布後は編集できません)
+                      {inviteeIds.length > 0 && <>。選んでおいた{inviteeIds.length}人を、このとき招待します</>}
+                    </li>
                   </ol>
                   <button className="btn btn-primary" onClick={publish} disabled={disabled}>
                     {busy === "publish" ? "配布しています..." : "配布を始める"}
                   </button>
                 </>
               )}
-            </div>
-          </div>
-
-          {/* 7. カリキュラム */}
-          <div className="section" id="step-7">
-            <StepTitle n={7} title="カリキュラムに入れる" done={inCurricula.length > 0} />
-            <div className="card">
-              {inCurricula.length > 0 && (
-                <p style={{ marginTop: 0 }}>
-                  ✅ 入っているカリキュラム: {inCurricula.map((c) => `「${c.name}」`).join("、")}
-                </p>
-              )}
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <select value={curriculumId} onChange={(e) => setCurriculumId(e.target.value)} disabled={disabled} style={{ width: "auto" }}>
-                  <option value="">カリキュラムを選ぶ</option>
-                  {curricula.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}({c.items.length}本)
-                    </option>
-                  ))}
-                  <option value="new">+ 新しいカリキュラムを作る</option>
-                </select>
-                {curriculumId === "new" && (
-                  <input
-                    type="text"
-                    placeholder="例: 不動産営業 新人研修"
-                    value={newCurriculumName}
-                    onChange={(e) => setNewCurriculumName(e.target.value)}
-                    disabled={disabled}
-                    style={{ flex: "1 1 220px" }}
-                  />
-                )}
-                <button className="btn btn-primary btn-sm" onClick={addToCurriculum} disabled={disabled || !curriculumId}>
-                  {busy === "curriculum" ? "追加中..." : "カリキュラムに入れる"}
-                </button>
-              </div>
-              <p className="text-muted" style={{ fontSize: 13, marginTop: 12, marginBottom: 0 }}>
-                受講者に表示されるのは配布中のテストだけです。並び順の変更は <a href="/training/portal/curricula">カリキュラムの管理</a> でできます。
-              </p>
             </div>
           </div>
         </>

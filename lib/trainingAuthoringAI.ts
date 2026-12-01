@@ -22,6 +22,8 @@ export interface CourseContext {
   description: string | null;
   targetAudience: string | null;
   sourceNotes: string;
+  /** 作成者がこの研修で一番伝えたいこと(任意) */
+  keyMessage?: string | null;
 }
 
 export class AuthoringAIError extends Error {}
@@ -87,7 +89,7 @@ function courseBlock(course: CourseContext): string {
 テスト名: ${course.name}
 目的・説明: ${course.description || "(未記入)"}
 受験対象者: ${course.targetAudience || "(未記入)"}
-
+${course.keyMessage?.trim() ? `\n# 作成者が一番伝えたいこと(問題はこれを確かめるものを優先する)\n${course.keyMessage.trim()}\n` : ""}
 # 資料の要点ノート
 ${course.sourceNotes || "(資料なし)"}`;
 }
@@ -438,6 +440,8 @@ export async function generateVideoPackage(params: {
   fileName: string;
   sourceNotes: string;
   currentTitle?: string;
+  /** 作成者が一番伝えたいこと。タイトルと説明文の軸にする */
+  keyMessage?: string | null;
 }): Promise<VideoPackage> {
   return callJson<VideoPackage>({
     system: `あなたはFP(ファイナンシャルプランナー)事務所「アルファFP」の社内研修の編集担当です。
@@ -450,7 +454,7 @@ export async function generateVideoPackage(params: {
         type: "text",
         text: `# 動画ファイル名
 ${params.fileName}
-${params.currentTitle ? `\n# 現在のタイトル(参考)\n${params.currentTitle}\n` : ""}
+${params.currentTitle ? `\n# 現在のタイトル(参考)\n${params.currentTitle}\n` : ""}${params.keyMessage?.trim() ? `\n# 作成者が一番伝えたいこと(タイトル・説明文・サムネイルの軸にする)\n${params.keyMessage.trim()}\n` : ""}
 # 動画の内容(資料の要点ノート・字幕)
 ${params.sourceNotes}
 
