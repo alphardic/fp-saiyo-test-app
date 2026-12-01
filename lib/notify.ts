@@ -322,3 +322,31 @@ function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+/** 研修動画の自動作業(文字起こし〜問題作成)が終わった・止まったことを作成者に知らせる */
+export async function sendVideoPipelineNotification(params: {
+  to: string;
+  authorName: string;
+  courseName: string;
+  url: string;
+  failed?: string;
+}): Promise<void> {
+  const name = escapeHtml(params.courseName);
+  await sendAuthoringMail({
+    to: params.to,
+    subject: params.failed
+      ? `【要確認】研修動画「${params.courseName}」の自動作業が止まりました`
+      : `【できました】研修動画「${params.courseName}」のテストができました`,
+    html: params.failed
+      ? `
+      <p>${escapeHtml(params.authorName)}さん</p>
+      <p>研修動画「${name}」の自動作業が、次の理由で止まりました。</p>
+      <p>${escapeHtml(params.failed)}</p>
+      <p>次のページを開き、「もう一度やってみる」ボタンを押してください。</p>
+      <p><a href="${params.url}">${params.url}</a></p>`
+      : `
+      <p>${escapeHtml(params.authorName)}さん</p>
+      <p>研修動画「${name}」の文字起こし・タイトル・説明文・テストができました。</p>
+      <p>次のページを開いて、サムネイルの設定と問題の確認をし、配布を始めてください。</p>
+      <p><a href="${params.url}">${params.url}</a></p>`,
+  });
+}

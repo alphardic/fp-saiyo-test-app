@@ -16,6 +16,8 @@ export interface CurriculumItemView {
   name: string;
   status: string;
   hasVideo: boolean;
+  /** 何日目に受けるか(「1日目」など)。training_pipeline_migration.sql の実行前は null */
+  dayLabel: string | null;
 }
 
 export interface CurriculumView {
@@ -62,11 +64,18 @@ export async function listCurricula(opts: { authorEmployeeId?: string } = {}): P
 async function loadItems(curriculumIds: string[]): Promise<Record<string, CurriculumItemView[]>> {
   if (curriculumIds.length === 0) return {};
   const supabase = getSupabaseServerClient();
-  const { data: items } = await supabase
+  const withDay = await supabase
     .from("training_curriculum_items")
-    .select("curriculum_id, course_id, sort_order")
+    .select("curriculum_id, course_id, sort_order, day_label")
     .in("curriculum_id", curriculumIds)
     .order("sort_order", { ascending: true });
+  const { data: items } = (withDay.error
+    ? await supabase
+        .from("training_curriculum_items")
+        .select("curriculum_id, course_id, sort_order")
+        .in("curriculum_id", curriculumIds)
+        .order("sort_order", { ascending: true })
+    : withDay) as { data: { curriculum_id: string; course_id: string; day_label?: string | null }[] | null };
   const courseIds = Array.from(new Set((items ?? []).map((i) => i.course_id)));
   const courses = await loadCourses(courseIds);
   const result: Record<string, CurriculumItemView[]> = {};
@@ -78,6 +87,7 @@ async function loadItems(curriculumIds: string[]): Promise<Record<string, Curric
       name: course.name,
       status: course.status,
       hasVideo: !!course.video_url,
+      dayLabel: item.day_label ?? null,
     });
   }
   return result;
@@ -165,22 +175,53 @@ export async function saveCurriculum(
   }
   if (params.courseIds !== undefined) {
     const courseIds = Array.from(new Set(params.courseIds));
+    // 並べ直しても「何日目」は消さない
+    const dayLabels = Object.fromEntries(
+      ((await loadItems([id]))[id] ?? []).map((i) => [i.courseId, i.dayLabel])
+    ) as Record<string, string | null>;
     const { error: delError } = await supabase.from("training_curriculum_items").delete().eq("curriculum_id", id);
     if (delError) throw new CurriculumError("保存に失敗しました: " + delError.message, 500);
     if (courseIds.length > 0) {
       const { error } = await supabase
         .from("training_curriculum_items")
-        .insert(courseIds.map((courseId, i) => ({ curriculum_id: id, course_id: courseId, sort_order: i + 1 })));
+        .insert(
+          courseIds.map((courseId, i) => ({
+            curriculum_id: id,
+            course_id: courseId,
+            sort_order: i + 1,
+            ...(dayLabels[courseId] ? { day_label: dayLabels[courseId] } : {}),
+          }))
+        );
       if (error) throw new CurriculumError("保存に失敗しました: " + error.message, 500);
     }
   }
 }
 
 /** カリキュラムの末尾にテストを1つ足す(すでに入っていれば何もしない) */
-export async function appendCourse(curriculumId: string, courseId: string): Promise<void> {
+export async function appendCourse(curriculumId: string, courseId: string, dayLabel?: string | null): Promise<void> {
   const current = await getCurriculum(curriculumId);
-  if (current.items.some((i) => i.courseId === courseId)) return;
-  await saveCurriculum(curriculumId, { courseIds: [...current.items.map((i) => i.courseId), courseId] });
+  if (!current.items.some((i) => i.courseId === courseId)) {
+    await saveCurriculum(curriculumId, { courseIds: [...current.items.map((i) => i.courseId), courseId] });
+  }
+  if (dayLabel !== undefined) await setDayLabel(curriculumId, courseId, dayLabel);
+}
+
+/** カリキュラムの中のテストに「何日目」を付ける(空なら外す) */
+export async function setDayLabel(curriculumId: string, courseId: string, dayLabel: string | null): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase
+    .from("training_curriculum_items")
+    .update({ day_label: dayLabel?.trim() || null })
+    .eq("curriculum_id", curriculumId)
+    .eq("course_id", courseId);
+  if (error) {
+    throw new CurriculumError(
+      error.message.includes("day_label")
+        ? "「何日目」を保存する準備がまだです。管理者に supabase/training_pipeline_migration.sql の実行を依頼してください。"
+        : "保存に失敗しました: " + error.message,
+      500
+    );
+  }
 }
 
 /**
@@ -226,6 +267,7 @@ export interface ProgressItem {
   /** 配布中なら受講できる。下書きなどは「準備中」 */
   available: boolean;
   hasVideo: boolean;
+  dayLabel: string | null;
   videoCompleted: boolean;
   videoPercent: number;
   passed: boolean;
@@ -280,6 +322,7 @@ export async function loadProgress(
         name: item.name,
         available,
         hasVideo: item.hasVideo,
+        dayLabel: item.dayLabel,
         videoCompleted: sameVideo && !!video?.completed_at,
         videoPercent:
           sameVideo && video && video.duration_sec > 0

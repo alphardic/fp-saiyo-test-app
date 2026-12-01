@@ -3,6 +3,7 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/adminAuth";
 import {
   AuthoringAIError,
+  generateQuestionsForPoint,
   type CourseContext,
   type OutlinePoint,
   type QuestionDraft,
@@ -39,6 +40,10 @@ export interface AuthoringCourse {
   video_url?: string | null;
   /** アプリからアップロードした Vimeo 動画の uri("/videos/123")。training_curriculum_migration.sql の実行前は undefined */
   vimeo_uri?: string | null;
+  /** 作成者が一番伝えたいこと・文字起こし用の用語集・ロープレの判定観点。training_pipeline_migration.sql の実行前は undefined */
+  key_message?: string | null;
+  glossary?: string | null;
+  roleplay_points?: string | null;
 }
 
 export interface AuthoringQuestion extends QuestionDraft {
@@ -117,6 +122,28 @@ export async function findEmployeeByEmail(
 }
 
 /**
+ * コースを1件読み込む(権限の確認はしない。定期処理など、操作者がいない処理用)。
+ * 後から足した列の SQL を実行する前でも開けるよう、失敗したら列を減らして取り直す。
+ */
+export async function loadCourseById(courseId: string): Promise<AuthoringCourse | null> {
+  const supabase = getSupabaseServerClient();
+  for (const extra of [
+    ", video_url, vimeo_uri, key_message, glossary, roleplay_points",
+    ", video_url, vimeo_uri",
+    ", video_url",
+    "",
+  ]) {
+    const result = await supabase
+      .from("training_courses")
+      .select(COURSE_COLUMNS + extra)
+      .eq("id", courseId)
+      .maybeSingle();
+    if (!result.error) return (result.data as unknown as AuthoringCourse | null) ?? null;
+  }
+  return null;
+}
+
+/**
  * コースを読み込み、操作者に権限があるか確認する。
  * - 作成者: 自分が作ったコース。編集は作成中・差し戻し中のみ
  * - 確認者: 確認を頼まれたコースの閲覧。allowReviewer の操作(問題の指摘・手直し)だけ、作成中なら可
@@ -128,22 +155,8 @@ export async function loadCourseForActor(
   opts: { edit: boolean; allowReviewer?: boolean }
 ): Promise<CourseWithRole> {
   const supabase = getSupabaseServerClient();
-  // 後から足した列(video_url・vimeo_uri)の SQL を実行する前でも開けるよう、失敗したら列を減らして取り直す
-  let course: Record<string, unknown> | null = null;
-  for (const extra of [", video_url, vimeo_uri", ", video_url", ""]) {
-    const result = await supabase
-      .from("training_courses")
-      .select(COURSE_COLUMNS + extra)
-      .eq("id", courseId)
-      .maybeSingle();
-    if (!result.error) {
-      course = result.data as Record<string, unknown> | null;
-      break;
-    }
-  }
-  if (!course) throw new AuthoringError("テストが見つかりません。", 404);
-
-  const c = course as unknown as AuthoringCourse;
+  const c = await loadCourseById(courseId);
+  if (!c) throw new AuthoringError("テストが見つかりません。", 404);
   let role: CourseRole;
   if (actor.kind === "admin") {
     role = "admin";
@@ -224,6 +237,7 @@ export function toCourseContext(course: AuthoringCourse): CourseContext {
     description: course.description,
     targetAudience: course.target_audience,
     sourceNotes: course.source_notes,
+    keyMessage: course.key_message ?? null,
   };
 }
 
@@ -288,4 +302,51 @@ export async function handleAuthoring(fn: () => Promise<unknown>): Promise<NextR
       { status: 500 }
     );
   }
+}
+
+/**
+ * 1つの知識ポイントの問題(パターン違い)をAIに作らせて保存する。既存の問題があれば置き換える。
+ * 画面からの「作り直し」と、研修動画の自動作業の両方から使う。
+ */
+export async function generateAndSavePointQuestions(
+  course: AuthoringCourse,
+  pointKey: string,
+  instruction?: string
+): Promise<number> {
+  const pointIndex = course.outline.findIndex((p) => p.key === pointKey);
+  if (pointIndex < 0) throw new AuthoringError("知識ポイントが見つかりません。", 404);
+  const point = course.outline[pointIndex];
+  const questions = await loadQuestions(course.id);
+
+  const drafts = await generateQuestionsForPoint({
+    course: toCourseContext(course),
+    rules: await loadActiveRules(),
+    outline: course.outline,
+    point,
+    variants: course.variants_per_point,
+    otherQuestions: questions
+      .filter((q) => q.group_key !== point.key)
+      .map((q) => ({ label: q.group_label, question: toDraft(q) })),
+    instruction: instruction?.trim() || undefined,
+  });
+
+  const supabase = getSupabaseServerClient();
+  const oldIds = questions.filter((q) => q.group_key === point.key).map((q) => q.id);
+  const { error } = await supabase.from("training_questions").insert(
+    drafts.map((d) => ({
+      course_id: course.id,
+      group_key: point.key,
+      group_label: point.label,
+      sort_order: pointIndex + 1,
+      question: d.question,
+      choices: d.choices,
+      answer: d.answer,
+      explanation: d.explanation,
+    }))
+  );
+  if (error) throw new AuthoringError("問題の保存に失敗しました: " + error.message, 500);
+  if (oldIds.length > 0) {
+    await supabase.from("training_questions").delete().in("id", oldIds);
+  }
+  return drafts.length;
 }

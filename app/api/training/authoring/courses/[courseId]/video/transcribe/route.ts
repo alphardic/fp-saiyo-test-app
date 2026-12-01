@@ -14,12 +14,12 @@ const MAX_WAV_BYTES = 6 * 1024 * 1024;
 export async function POST(req: NextRequest, { params }: { params: { courseId: string } }) {
   return handleAuthoring(async () => {
     const actor = await resolveActor(req);
-    await loadCourseForActor(actor, params.courseId, { edit: true });
+    const course = await loadCourseForActor(actor, params.courseId, { edit: true });
     const body = (await req.json().catch(() => ({}))) as { wav?: string };
     if (!body.wav) throw new AuthoringError("音声がありません。", 400);
     if (body.wav.length * 0.75 > MAX_WAV_BYTES) throw new AuthoringError("音声が長すぎます。", 400);
     try {
-      return { text: await transcribeWavBase64(body.wav) };
+      return { text: await transcribeWavBase64(body.wav, course.glossary) };
     } catch (e) {
       if (e instanceof TranscribeError) throw new AuthoringError(e.message, 500);
       throw new AuthoringError("文字起こしに失敗しました: " + (e instanceof Error ? e.message : ""), 502);

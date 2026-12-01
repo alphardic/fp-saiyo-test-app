@@ -12,6 +12,7 @@ interface Item {
   name: string;
   available: boolean;
   hasVideo: boolean;
+  dayLabel?: string | null;
   videoCompleted: boolean;
   videoPercent: number;
   passed: boolean;
@@ -105,7 +106,7 @@ export default function CurriculumPage() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <p className="text-muted" style={{ fontSize: 12, margin: 0 }}>
-                  STEP {i + 1}
+                  {item.dayLabel ? `${item.dayLabel}・` : ""}STEP {i + 1}
                   {item.hasVideo ? "・動画 + テスト" : "・テスト"}
                 </p>
                 <p style={{ fontWeight: 600, margin: "2px 0 4px" }}>{item.name}</p>
