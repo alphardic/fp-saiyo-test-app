@@ -63,7 +63,8 @@ interface Settings {
 interface Curriculum {
   id: string;
   name: string;
-  items: { courseId: string; name: string; dayLabel?: string | null }[];
+  entryCount: number;
+  courseIds: string[];
 }
 
 /** 時間のかかる処理の間、スマホの画面が消えないようにする(消えると送信が止まるため) */
@@ -189,6 +190,7 @@ function VideoNewPageInner() {
   const [curriculumId, setCurriculumId] = useState("");
   const [newCurriculumName, setNewCurriculumName] = useState("");
   const [dayLabel, setDayLabel] = useState("");
+  const [curriculumManager, setCurriculumManager] = useState(false);
   const [pointCount, setPointCount] = useState(10);
   // 3. タイトル・説明
   const [title, setTitle] = useState("");
@@ -272,8 +274,10 @@ function VideoNewPageInner() {
 
   const loadCurricula = useCallback(async () => {
     try {
-      const data = await api("/api/training/authoring/curricula");
-      setCurricula(data.curricula ?? []);
+      // カリキュラムは研修責任者が管理する(/training/portal/program)
+      const data = await api("/api/training/program");
+      setCurricula(data.programs ?? []);
+      setCurriculumManager(!!data.manager);
     } catch {
       // カリキュラムが使えなくても、ほかの手順は進められる
     }
@@ -509,16 +513,17 @@ function VideoNewPageInner() {
       let target = curriculumId;
       if (target === "new") {
         if (!newCurriculumName.trim()) throw new Error("カリキュラム名を入力してください。");
-        const created = await api("/api/training/authoring/curricula", {
+        const created = await api("/api/training/program/programs", {
           method: "POST",
           json: { name: newCurriculumName.trim() },
         });
-        target = created.curriculumId;
+        target = created.id;
       }
       if (!target) throw new Error("カリキュラムを選んでください。");
-      await api(`/api/training/authoring/curricula/${target}/courses`, {
+      const day = Number(dayLabel.replace(/[^0-9]/g, "")) || 1;
+      await api(`/api/training/program/programs/${target}/courses`, {
         method: "POST",
-        json: { courseId, dayLabel: dayLabel.trim() || null },
+        json: { courseId, dayNo: day - 1 },
       });
       await loadCurricula();
       setCurriculumId("");
@@ -604,7 +609,7 @@ function VideoNewPageInner() {
     ? detail.course.outline.filter((p) => detail.questions.some((q) => q.group_key === p.key)).length
     : 0;
   const testDone = !!detail && detail.course.outline.length > 0 && pointsWithQuestions === detail.course.outline.length;
-  const inCurricula = curricula.filter((c) => c.items.some((i) => i.courseId === courseId));
+  const inCurricula = curricula.filter((c) => !!courseId && c.courseIds.includes(courseId));
   const disabled = busy !== null;
   const published = detail?.course.status === "active";
   const remainingPoints = detail ? detail.course.outline.length - pointsWithQuestions : 0;
@@ -1000,20 +1005,20 @@ function VideoNewPageInner() {
                   {inCurricula.length > 0 && (
                     <p style={{ marginTop: 0 }}>
                       ✅ 入っているカリキュラム:{" "}
-                      {inCurricula
-                        .map((c) => {
-                          const item = c.items.find((i) => i.courseId === courseId);
-                          return `「${c.name}」${item?.dayLabel ? `(${item.dayLabel})` : ""}`;
-                        })
-                        .join("、")}
+                      {inCurricula.map((c) => `「${c.name}」`).join("、")}
                     </p>
                   )}
+                  {!curriculumManager ? (
+                    <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                      カリキュラムへの追加は、研修責任者(管理者)が「カリキュラム」の画面で行います。テストができたら、研修責任者に知らせてください。
+                    </p>
+                  ) : (
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <select value={curriculumId} onChange={(e) => setCurriculumId(e.target.value)} style={{ width: "auto" }}>
                       <option value="">カリキュラムを選ぶ</option>
                       {curricula.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name}({c.items.length}本)
+                          {c.name}({c.entryCount}件)
                         </option>
                       ))}
                       <option value="new">+ 新しいカリキュラムを作る</option>
@@ -1029,7 +1034,9 @@ function VideoNewPageInner() {
                     )}
                     <input
                       type="text"
-                      placeholder="何日目(例: 3日目)"
+                      inputMode="numeric"
+                      aria-label="何日目"
+                      placeholder="何日目(例: 3)"
                       value={dayLabel}
                       onChange={(e) => setDayLabel(e.target.value)}
                       style={{ width: 150 }}
@@ -1038,9 +1045,12 @@ function VideoNewPageInner() {
                       {extraBusy === "curriculum" ? "追加中..." : "カリキュラムに入れる"}
                     </button>
                   </div>
-                  <p className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>
-                    受講者に表示されるのは配布を始めてから。並び順は <a href="/training/portal/curricula">カリキュラムの管理</a> で変えられます。
-                  </p>
+                  )}
+                  {curriculumManager && (
+                    <p className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>
+                      受講者に表示されるのは配布を始めてから。日や「次に進む条件」は <a href="/training/portal/program">カリキュラム</a> の画面で変えられます。
+                    </p>
+                  )}
 
                   <p style={{ fontWeight: 700, marginBottom: 4, marginTop: 20 }}>補足資料(数字や用語が正確になります)</p>
                   <div className="field">

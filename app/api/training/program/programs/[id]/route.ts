@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
-import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { handleAuthoring, resolveActor } from "@/lib/trainingAuthoring";
 import {
   deleteProgram,
   getProgram,
   listCompanyEmployees,
+  listCourseParts,
   listItems,
   requireManager,
   saveProgram,
@@ -12,18 +12,17 @@ import {
 
 type Params = { params: { id: string } };
 
-/** GET /api/training/program/programs/[id] プログラムの中身と、編集に使う一覧(研修一覧・社員・テスト) */
+/** GET /api/training/program/programs/[id] カリキュラムの中身と、組み立てに使う部品(研修一覧・アプリのテスト)と社員 */
 export async function GET(req: NextRequest, { params }: Params) {
   return handleAuthoring(async () => {
     await requireManager(await resolveActor(req));
-    const supabase = getSupabaseServerClient();
-    const [program, items, employees, { data: courses }] = await Promise.all([
+    const [program, items, employees, courses] = await Promise.all([
       getProgram(params.id),
       listItems(),
       listCompanyEmployees(),
-      supabase.from("training_courses").select("id, name, status").in("status", ["active", "draft"]).order("name"),
+      listCourseParts(),
     ]);
-    return { program, items, employees, courses: courses ?? [] };
+    return { program, items, employees, courses };
   });
 }
 

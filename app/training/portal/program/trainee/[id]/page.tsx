@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TraineeSchedule, { ExamPanel, type TraineeCheck, type TraineeView } from "@/components/TraineeSchedule";
+import CurriculumNav from "@/components/CurriculumNav";
 import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { OPERATING_RULES } from "@/lib/trainingProgramShared";
 
@@ -14,6 +15,7 @@ import { OPERATING_RULES } from "@/lib/trainingProgramShared";
 
 interface StaffView extends TraineeView {
   status: string;
+  weekendShift: boolean;
   viewer: { manager: boolean; isMainTrainer: boolean };
   token: string | null;
   canEvaluateExams: boolean;
@@ -24,7 +26,7 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
   const [view, setView] = useState<StaffView | null>(null);
   const [employees, setEmployees] = useState<{ id: string; name: string }[]>([]);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [edit, setEdit] = useState<{ startDate: string; trainerId: string; status: string } | null>(null);
+  const [edit, setEdit] = useState<{ startDate: string; trainerId: string; status: string; weekendShift: boolean } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -43,6 +45,17 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
   useEffect(() => {
     load();
   }, [load]);
+
+  // 「今日のチェック」から来たときは、その研修までスクロールする
+  const [focusEntry, setFocusEntry] = useState<string | null>(null);
+  useEffect(() => {
+    setFocusEntry(new URLSearchParams(window.location.search).get("entry"));
+  }, []);
+  useEffect(() => {
+    if (!view || !focusEntry) return;
+    const t = window.setTimeout(() => document.getElementById(`entry-${focusEntry}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
+    return () => window.clearTimeout(t);
+  }, [view, focusEntry]);
 
   async function saveCheck(entryId: string, value: Omit<TraineeCheck, "checkedBy" | "checkedAt">) {
     try {
@@ -81,14 +94,28 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
 
   return (
     <main className="page page-wide">
+      <CurriculumNav active={view.viewer.manager ? "progress" : "today"} manager={view.viewer.manager} />
       <div className="page-header">
         <h1>{view.name}さんの研修</h1>
         <p>
           {view.programName}
           {view.trainerName ? `・指導者 ${view.trainerName}さん` : ""}
-          <a href="/training/portal/program" style={{ marginLeft: 8 }}>
-            新人研修の管理へ戻る
-          </a>
+          {view.token && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ marginLeft: 8 }}
+              onClick={() => {
+                const url = `${window.location.origin}/training/trainee/${view.token}`;
+                navigator.clipboard?.writeText(url).then(
+                  () => setMessage({ type: "success", text: "本人用ページのリンクをコピーしました。LINE WORKS などで送れます。" }),
+                  () => window.prompt("このリンクを本人に送ってください", url)
+                );
+              }}
+            >
+              本人用ページのリンクをコピー
+            </button>
+          )}
         </p>
       </div>
 
@@ -113,7 +140,7 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
           <span className="dot" />
           <h2>スケジュールとチェック</h2>
         </div>
-        <TraineeSchedule view={view} mode="staff" onSaveCheck={saveCheck} />
+        <TraineeSchedule view={view} mode="staff" onSaveCheck={saveCheck} focusEntryId={focusEntry} />
       </div>
 
       <div className="section">
@@ -136,14 +163,14 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
             {!edit ? (
               <button
                 className="btn btn-outline btn-sm"
-                onClick={() => setEdit({ startDate: view.startDate, trainerId: "", status: view.status })}
+                onClick={() => setEdit({ startDate: view.startDate, trainerId: "", status: view.status, weekendShift: view.weekendShift })}
               >
-                入社日・指導者・状態を変える
+                開始日・指導者・状態を変える
               </button>
             ) : (
               <>
                 <div className="field">
-                  <label>入社日(研修の1日目)</label>
+                  <label>開始日(研修の1日目)</label>
                   <input type="date" value={edit.startDate} onChange={(e) => setEdit({ ...edit, startDate: e.target.value })} style={{ width: "auto" }} />
                 </div>
                 <div className="field">
@@ -158,6 +185,15 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
                     ))}
                   </select>
                 </div>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400, marginBottom: 12 }}>
+                  <input
+                    type="checkbox"
+                    style={{ width: "auto" }}
+                    checked={edit.weekendShift}
+                    onChange={(e) => setEdit({ ...edit, weekendShift: e.target.checked })}
+                  />
+                  土日に入る研修を、次の月曜にずらす
+                </label>
                 <div className="field">
                   <label>状態</label>
                   <select value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })} style={{ width: "auto" }}>
@@ -176,6 +212,7 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
                           json: {
                             startDate: edit.startDate,
                             status: edit.status,
+                            weekendShift: edit.weekendShift,
                             ...(edit.trainerId ? { trainerId: edit.trainerId === "none" ? null : edit.trainerId } : {}),
                           },
                         });
@@ -199,7 +236,7 @@ export default function TraineeStaffPage({ params }: { params: { id: string } })
                       if (!confirm(`${view.name}さんの登録を消します。チェック・振り返り・検定の記録も消えます。消しますか？`)) return;
                       try {
                         await portalApi(`/api/training/program/trainees/${params.id}`, { method: "DELETE" });
-                        router.replace("/training/portal/program");
+                        router.replace("/training/portal/program/progress");
                       } catch (e) {
                         setMessage({ type: "error", text: (e as Error).message });
                       }

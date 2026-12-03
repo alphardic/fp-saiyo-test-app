@@ -2,27 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import CurriculumNav from "@/components/CurriculumNav";
 import { PORTAL_HOME_PATH, PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
-import { formatJpDate, todayJst } from "@/lib/trainingProgramShared";
+import { KIND_GROUPS } from "@/lib/trainingProgramShared";
 
 /**
- * 新人研修の管理(社員用ポータル)。これまでスプレッドシート「研修計画」で管理していたもの。
- * - 指導者: 担当している新人を開いて、チェック・一言・ロープレ検定を記録する
- * - 研修責任者(管理者): 新人の登録、研修プログラム(スケジュールの型)と研修一覧の編集
+ * カリキュラムの一覧(研修責任者)。
+ * カリキュラム = 研修一覧と動画テストを日ごとに並べたセット。人に割り当てると、本人にリンクが1つ届く。
+ * 研修責任者でない人(指導者)は「今日のチェック」へ移る。
  */
-
-interface Trainee {
-  id: string;
-  name: string;
-  programId: string;
-  programName: string;
-  startDate: string;
-  trainerName: string;
-  status: string;
-  token: string | null;
-  entryCount: number;
-  doneCount: number;
-}
 
 interface Program {
   id: string;
@@ -30,29 +18,37 @@ interface Program {
   description: string | null;
   entryCount: number;
   days: number;
+  groups: Record<string, number>;
+  activeTrainees: number;
+}
+
+interface Watch {
+  name: string;
+  program: string;
+  reason: string;
+  level: "late" | "warn";
+  traineeId: string;
 }
 
 interface Overview {
-  name: string;
   manager: boolean;
-  trainees: Trainee[];
   programs: Program[];
-  employees: { id: string; name: string }[];
+  watchlist: Watch[];
 }
 
-export default function ProgramHomePage() {
+export default function CurriculumListPage() {
   const router = useRouter();
   const [data, setData] = useState<Overview | null>(null);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: "", copyFrom: "" });
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ employeeId: "", programId: "", startDate: todayJst(), trainerId: "" });
-  const [newProgram, setNewProgram] = useState({ name: "", copyFrom: "" });
-  const [showArchived, setShowArchived] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const d = await portalApi<Overview>("/api/training/program");
       if (!d) return router.replace(PORTAL_LOGIN_PATH);
+      if (!d.manager) return router.replace("/training/portal/program/today");
       setData(d);
     } catch (e) {
       setMessage({ type: "error", text: (e as Error).message });
@@ -63,26 +59,19 @@ export default function ProgramHomePage() {
     load();
   }, [load]);
 
-  async function act(fn: () => Promise<string>) {
+  async function create() {
     setBusy(true);
     setMessage(null);
     try {
-      setMessage({ type: "success", text: await fn() });
-      await load();
+      const res = await portalApi<{ id: string }>("/api/training/program/programs", {
+        method: "POST",
+        json: { name: form.name, copyFrom: form.copyFrom || undefined },
+      });
+      if (res) router.push(`/training/portal/program/edit/${res.id}`);
     } catch (e) {
       setMessage({ type: "error", text: (e as Error).message });
-    } finally {
       setBusy(false);
     }
-  }
-
-  function copyLink(t: Trainee) {
-    if (!t.token) return;
-    const url = `${window.location.origin}/training/trainee/${t.token}`;
-    navigator.clipboard?.writeText(url).then(
-      () => setMessage({ type: "success", text: `${t.name}さん用のページのリンクをコピーしました。LINE WORKS などで本人に送ってください。` }),
-      () => window.prompt("このリンクを本人に送ってください", url)
-    );
   }
 
   if (!data) {
@@ -93,220 +82,151 @@ export default function ProgramHomePage() {
     );
   }
 
-  const trainees = data.trainees.filter((t) => showArchived || t.status === "active");
-
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <h1>新人研修の管理</h1>
-        <p>
-          新人ごとのスケジュール・指導者のチェック・本人の振り返り・ロープレ検定をまとめて管理します。
-          <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
-            ポータルのトップへ戻る
-          </a>
-        </p>
+      <CurriculumNav active="list" manager />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap", marginBottom: 20 }}>
+        <div>
+          <h1 style={{ margin: "0 0 4px", fontSize: 28 }}>カリキュラム</h1>
+          <p className="text-muted" style={{ margin: 0 }}>
+            研修一覧と動画テストを、日ごとに並べたセットです。人に割り当てると、本人にリンクが1つ届きます。
+            <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
+              ポータルのトップへ
+            </a>
+          </p>
+        </div>
+        <button className="btn btn-primary" onClick={() => setCreating(!creating)}>
+          + 新しく作る
+        </button>
       </div>
 
       {message && <div className={`alert ${message.type === "error" ? "alert-error" : "alert-success"}`}>{message.text}</div>}
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>{data.manager ? "新人の一覧" : "担当している新人"}</h2>
-        </div>
-        {trainees.length === 0 ? (
-          <div className="card">
-            <p className="text-muted" style={{ margin: 0 }}>
-              {data.manager
-                ? "まだ新人が登録されていません。下の「新人を登録する」から登録してください。"
-                : "担当している新人はいません。研修責任者が、新人の指導者や研修の担当にあなたを入れると、ここに表示されます。"}
-            </p>
-          </div>
-        ) : (
-          trainees.map((t) => (
-            <div key={t.id} className="card" style={{ marginBottom: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <div>
-                  <p style={{ fontWeight: 700, margin: 0 }}>
-                    {t.name}さん{t.status !== "active" ? (t.status === "graduated" ? "(卒業)" : "(終了)") : ""}
-                  </p>
-                  <p className="text-muted" style={{ fontSize: 13, margin: "2px 0 0" }}>
-                    {t.programName}・{formatJpDate(t.startDate)}から{t.trainerName ? `・指導者 ${t.trainerName}さん` : ""}
-                    ・チェック済み {t.doneCount} / {t.entryCount}
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <a className="btn btn-primary btn-sm" href={`/training/portal/program/trainee/${t.id}`}>
-                    開いてチェックする
-                  </a>
-                  {t.token && (
-                    <button className="btn btn-outline btn-sm" onClick={() => copyLink(t)}>
-                      本人用ページのリンクをコピー
-                    </button>
-                  )}
-                </div>
-              </div>
+      {creating && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <div className="field" style={{ flex: "1 1 260px", marginBottom: 0 }}>
+              <label htmlFor="cur-name">カリキュラム名</label>
+              <input
+                id="cur-name"
+                type="text"
+                placeholder="例: 保険の基礎(全社員)"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
             </div>
-          ))
-        )}
-        {data.trainees.some((t) => t.status !== "active") && (
-          <button className="btn btn-outline btn-sm" onClick={() => setShowArchived(!showArchived)}>
-            {showArchived ? "研修中の人だけ表示" : "卒業・終了した人も表示"}
-          </button>
-        )}
+            <div className="field" style={{ flex: "1 1 220px", marginBottom: 0 }}>
+              <label htmlFor="cur-copy">もとにするもの</label>
+              <select id="cur-copy" value={form.copyFrom} onChange={(e) => setForm({ ...form, copyFrom: e.target.value })}>
+                <option value="">空から作る</option>
+                {data.programs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    「{p.name}」を写して作る
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="btn btn-primary" onClick={create} disabled={busy || !form.name.trim()}>
+              {busy ? "作成中..." : "作って組み立てる"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {data.programs.length === 0 ? (
+        <div className="card">
+          <p className="text-muted" style={{ margin: 0 }}>まだカリキュラムがありません。「+ 新しく作る」から作ってください。</p>
+        </div>
+      ) : (
+        <div className="cur-grid">
+          {data.programs.map((p) => (
+            <article key={p.id} className="cur-card">
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+                <h2>{p.name}</h2>
+                {p.activeTrainees > 0 ? (
+                  <span className="cur-badge" style={{ background: "var(--color-success-bg)", color: "var(--color-success)" }}>
+                    受講中 {p.activeTrainees}人
+                  </span>
+                ) : (
+                  <span className="cur-badge" style={{ background: "#f4f6f9", color: "var(--color-text-muted)" }}>
+                    受講者なし
+                  </span>
+                )}
+              </div>
+              {p.description && <p className="text-muted" style={{ margin: 0, fontSize: 14 }}>{p.description}</p>}
+              <div className="cur-bar" aria-hidden="true">
+                {KIND_GROUPS.filter((g) => p.groups[g.key] > 0).map((g) => (
+                  <div key={g.key} style={{ flexGrow: p.groups[g.key], background: g.color }} />
+                ))}
+              </div>
+              <p className="text-muted" style={{ margin: 0, fontSize: 13 }}>
+                {p.entryCount === 0
+                  ? "まだ中身がありません"
+                  : `${p.days}日・${p.entryCount}件(` +
+                    KIND_GROUPS.filter((g) => p.groups[g.key] > 0)
+                      .map((g) => `${g.label} ${p.groups[g.key]}`)
+                      .join(" / ") +
+                    ")"}
+              </p>
+              <div style={{ borderTop: "1px solid var(--color-border)", paddingTop: 12, display: "flex", gap: 8, flexWrap: "wrap", marginTop: "auto" }}>
+                <a className="btn btn-outline btn-sm" style={{ flex: 1 }} href={`/training/portal/program/edit/${p.id}`}>
+                  中身を編集
+                </a>
+                <a
+                  className="btn btn-sm"
+                  style={{ flex: 1, background: "var(--color-gold)", color: "var(--color-navy)", fontWeight: 700 }}
+                  href={`/training/portal/program/assign?program=${p.id}`}
+                >
+                  人に割り当てる
+                </a>
+              </div>
+              {p.activeTrainees > 0 && (
+                <a href={`/training/portal/program/progress?program=${p.id}`} style={{ fontSize: 13 }}>
+                  進み具合を見る
+                </a>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+
+      <div className="cur-legend" style={{ marginTop: 14 }}>
+        {KIND_GROUPS.map((g) => (
+          <span key={g.key}>
+            <i style={{ background: g.color }} />
+            {g.label}
+          </span>
+        ))}
       </div>
 
-      {data.manager && (
-        <>
-          <div className="section">
-            <div className="section-title">
-              <span className="dot" />
-              <h2>新人を登録する</h2>
-            </div>
-            <div className="card">
-              {data.programs.length === 0 ? (
-                <p className="text-muted" style={{ margin: 0 }}>先に下で研修プログラムを作ってください。</p>
-              ) : (
-                <>
-                  <div className="field">
-                    <label>新人</label>
-                    <select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })}>
-                      <option value="">選んでください</option>
-                      {data.employees.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>研修プログラム</label>
-                    <select value={form.programId} onChange={(e) => setForm({ ...form, programId: e.target.value })}>
-                      <option value="">選んでください</option>
-                      {data.programs.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>入社日(研修の1日目)</label>
-                    <input
-                      type="date"
-                      value={form.startDate}
-                      onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                      style={{ width: "auto" }}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>主に見る指導者(全部の研修をチェックできます)</label>
-                    <select value={form.trainerId} onChange={(e) => setForm({ ...form, trainerId: e.target.value })}>
-                      <option value="">決めない</option>
-                      {data.employees.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || !form.employeeId || !form.programId || !form.startDate}
-                    onClick={() =>
-                      act(async () => {
-                        await portalApi("/api/training/program/trainees", { method: "POST", json: form });
-                        setForm({ ...form, employeeId: "" });
-                        return "登録しました。「本人用ページのリンクをコピー」で、本人にリンクを送ってください。";
-                      })
-                    }
-                  >
-                    登録する
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="section">
-            <div className="section-title">
-              <span className="dot" />
-              <h2>研修プログラム(スケジュールの型)</h2>
-            </div>
-            <div className="card">
-              {data.programs.map((p) => (
-                <div
-                  key={p.id}
-                  style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center", padding: "8px 0", borderBottom: "1px solid #eef2f7" }}
-                >
-                  <div>
-                    <b>{p.name}</b>
-                    <span className="text-muted" style={{ fontSize: 13 }}>
-                      {" "}
-                      ({p.days}日間・{p.entryCount}件)
-                    </span>
-                  </div>
-                  <a className="btn btn-outline btn-sm" href={`/training/portal/program/edit/${p.id}`}>
-                    中身を編集
-                  </a>
-                </div>
-              ))}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-                <input
-                  type="text"
-                  placeholder="新しいプログラム名(例: 新人研修 2027年春)"
-                  value={newProgram.name}
-                  onChange={(e) => setNewProgram({ ...newProgram, name: e.target.value })}
-                  style={{ flex: "1 1 220px" }}
-                />
-                <select
-                  value={newProgram.copyFrom}
-                  onChange={(e) => setNewProgram({ ...newProgram, copyFrom: e.target.value })}
-                  style={{ width: "auto" }}
-                >
-                  <option value="">空から作る</option>
-                  {data.programs.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      「{p.name}」を写して作る
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="btn btn-outline btn-sm"
-                  disabled={busy || !newProgram.name.trim()}
-                  onClick={() =>
-                    act(async () => {
-                      const res = await portalApi<{ id: string }>("/api/training/program/programs", {
-                        method: "POST",
-                        json: { name: newProgram.name, copyFrom: newProgram.copyFrom || undefined },
-                      });
-                      if (res) router.push(`/training/portal/program/edit/${res.id}`);
-                      return "プログラムを作りました。";
-                    })
-                  }
-                >
-                  プログラムを作る
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="section">
-            <div className="section-title">
-              <span className="dot" />
-              <h2>研修一覧(マスタ)</h2>
-            </div>
-            <div className="card">
-              <p className="text-muted" style={{ marginTop: 0 }}>
-                研修の項目・教材・担当・動画をまとめた一覧です。プログラムを作るときに、ここから選んで入れられます。
-              </p>
-              <a className="btn btn-outline" href="/training/portal/program/items">
-                研修一覧を開く
+      <section className="card" style={{ marginTop: 24 }}>
+        <h2 style={{ margin: "0 0 12px", fontSize: 17 }}>気にかけたい人</h2>
+        {data.watchlist.length === 0 ? (
+          <p className="text-muted" style={{ margin: 0 }}>期限切れの人や、振り返りが止まっている人はいません。</p>
+        ) : (
+          <div className="cur-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 10 }}>
+            {data.watchlist.map((w) => (
+              <a
+                key={w.traineeId + w.reason}
+                href={`/training/portal/program/trainee/${w.traineeId}`}
+                style={{
+                  display: "block",
+                  textDecoration: "none",
+                  color: "inherit",
+                  borderRadius: 10,
+                  padding: 12,
+                  background: w.level === "late" ? "var(--color-error-bg)" : "var(--color-warning-bg)",
+                  fontSize: 14,
+                }}
+              >
+                <b>{w.name}さん</b> {w.program}
+                <br />
+                <span style={{ color: w.level === "late" ? "var(--color-error)" : "var(--color-warning)" }}>{w.reason}</span>
               </a>
-            </div>
+            ))}
           </div>
-        </>
-      )}
+        )}
+      </section>
     </main>
   );
 }

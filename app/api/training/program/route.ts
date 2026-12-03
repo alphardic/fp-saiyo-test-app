@@ -1,24 +1,26 @@
 import { NextRequest } from "next/server";
 import { handleAuthoring, resolveActor } from "@/lib/trainingAuthoring";
-import { isManager, listCompanyEmployees, listPrograms, listTraineesFor } from "@/lib/trainingProgram";
+import { getWatchlist, isManager, listCompanyEmployees, listPrograms, listTraineesFor } from "@/lib/trainingProgram";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/training/program
- * 新人研修の管理のトップ: 操作者の立場、見られる新人、(研修責任者なら)プログラムと社員の一覧。
+ * カリキュラム管理のトップ: 操作者の立場、カリキュラムの一覧(受講中の人数・中身の割合)、
+ * 気にかけたい人、見られる受講者。?employees=1 なら社員の一覧も返す(割り当て画面用)。
  */
 export async function GET(req: NextRequest) {
   return handleAuthoring(async () => {
     const actor = await resolveActor(req);
     const manager = await isManager(actor);
-    const trainees = await listTraineesFor(actor, manager);
+    const withEmployees = req.nextUrl.searchParams.get("employees") === "1";
     return {
       name: actor.name,
       manager,
-      trainees,
-      programs: manager ? await listPrograms() : [],
-      employees: manager ? await listCompanyEmployees() : [],
+      programs: await listPrograms(),
+      watchlist: manager ? await getWatchlist(actor) : [],
+      trainees: await listTraineesFor(actor, manager),
+      employees: manager && withEmployees ? await listCompanyEmployees() : [],
     };
   });
 }
