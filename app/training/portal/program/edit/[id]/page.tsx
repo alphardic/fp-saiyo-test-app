@@ -301,9 +301,10 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
 
       {message && <div className={`alert ${message.type === "error" ? "alert-error" : "alert-success"}`}>{message.text}</div>}
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
+      {/* PCでは3つの欄を画面の高さに収め、それぞれ専用のスクロールで動かす(globals.css の .cur-builder) */}
+      <div className="cur-builder">
         {/* 部品 */}
-        <aside className="card" style={{ flex: "1 1 260px", maxWidth: 320, display: "flex", flexDirection: "column", gap: 10, margin: 0 }}>
+        <aside className="card cur-pane" aria-label="部品" style={{ display: "flex", flexDirection: "column", gap: 10, margin: 0 }}>
           <h2 style={{ margin: 0, fontSize: 16 }}>部品</h2>
           <p className="text-muted" style={{ margin: 0, fontSize: 13 }}>
             つかんで日の枠に落とすか、選んでから日の「ここに入れる」を押します。
@@ -321,7 +322,7 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
               </button>
             ))}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 560, overflowY: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {parts.length === 0 && <span className="text-muted" style={{ fontSize: 13 }}>該当する部品がありません</span>}
             {parts.map((p) => (
               <button
@@ -352,7 +353,7 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
         </aside>
 
         {/* 週ごとの枠 */}
-        <section style={{ flex: "999 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+        <section className="cur-pane" aria-label="週ごとの予定" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <span className="text-muted" style={{ fontSize: 13, flexGrow: 1 }}>
               開始日を1日目として数えます(土日も1日)。{armed ? "入れたい日の「ここに入れる」を押してください。" : ""}
@@ -468,19 +469,9 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
 
         {/* 選んだ研修の設定 */}
         <aside
-          className="card"
-          style={{
-            flex: "1 1 280px",
-            maxWidth: 340,
-            margin: 0,
-            position: "sticky",
-            top: 84,
-            // 画面より背が高くなるので、設定の欄だけでスクロールできるようにする
-            maxHeight: "calc(100vh - 100px)",
-            overflowY: "auto",
-            overscrollBehavior: "contain",
-            border: sel ? "2px solid var(--color-gold)" : undefined,
-          }}
+          className="card cur-pane"
+          aria-label="選んだ研修の設定"
+          style={{ margin: 0, border: sel ? "2px solid var(--color-gold)" : undefined }}
         >
           {!sel ? (
             <div style={{ fontSize: 14 }}>

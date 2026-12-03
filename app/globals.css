@@ -816,4 +816,25 @@ table.table tbody tr:hover {
 .cur-tabs { position: sticky; bottom: 0; display: flex; background: var(--color-surface); border-top: 1px solid var(--color-border); padding: 6px 0 calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 10; }
 .cur-tabs button { flex: 1; background: none; border: 0; font: inherit; font-size: 13px; color: var(--color-text-muted); padding: 8px 0; cursor: pointer; }
 .cur-tabs button.active { color: var(--color-navy); font-weight: 700; }
-aside select, aside input, aside textarea { max-width: 100%; box-sizing: border-box; }
+
+
+/* カリキュラムの組み立て画面: PCでは 部品 / 週ごとの予定 / 設定 の3つの欄を画面の高さに収め、
+   それぞれ専用のスクロールバーで動かす。狭い画面では縦に並べる */
+.cur-builder { display: flex; flex-direction: column; gap: 16px; }
+.cur-pane { min-width: 0; }
+.cur-pane select, .cur-pane input, .cur-pane textarea { max-width: 100%; box-sizing: border-box; }
+.cur-pane select { width: 100%; text-overflow: ellipsis; }
+@media (min-width: 1000px) {
+  .cur-builder {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(280px, 340px);
+    /* 上の帯・タブ・保存の帯のぶん(約300px)を引いて、ページ全体はスクロールしないようにする */
+    height: calc(100vh - 300px);
+    min-height: 420px;
+    align-items: stretch;
+  }
+  .cur-pane { height: 100%; overflow-y: scroll; overflow-x: hidden; overscroll-behavior: contain; }
+  .cur-pane::-webkit-scrollbar { width: 10px; }
+  .cur-pane::-webkit-scrollbar-thumb { background: #b6c0cd; border-radius: 5px; }
+  .cur-pane::-webkit-scrollbar-track { background: #eef1f5; border-radius: 5px; }
+}
