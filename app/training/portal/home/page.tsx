@@ -286,15 +286,20 @@ export default function TrainingPortalHomePage() {
       <div className="section">
         <div className="section-title">
           <span className="dot" />
-          <h2>新人研修の管理</h2>
+          <h2>カリキュラム(研修の管理)</h2>
         </div>
         <div className="card">
           <p className="text-muted" style={{ marginTop: 0 }}>
-            新人ごとのスケジュール、指導者のチェック(総合OK・一言)、本人の振り返り、ロープレ検定をまとめて管理します。
+            動画テスト・座学・ロープレ・検定を日ごとに並べたカリキュラムを作り、人に割り当てます。指導者の「今日のチェック」と、全員の進み具合もここから見られます。
           </p>
-          <a className="btn btn-primary" href="/training/portal/program">
-            新人研修の管理を開く
-          </a>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <a className="btn btn-primary" href="/training/portal/program">
+              カリキュラムを開く
+            </a>
+            <a className="btn btn-outline" href="/training/portal/program/today">
+              今日のチェック(指導者)
+            </a>
+          </div>
         </div>
       </div>
 
@@ -311,8 +316,8 @@ export default function TrainingPortalHomePage() {
             <a className="btn btn-primary" href="/training/portal/video-new">
               動画をアップロードして作る
             </a>
-            <a className="btn btn-outline" href="/training/portal/curricula">
-              カリキュラムの管理
+            <a className="btn btn-outline" href="/training/portal/program">
+              カリキュラムを開く
             </a>
           </div>
         </div>

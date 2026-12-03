@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import CurriculumNav from "@/components/CurriculumNav";
 import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 
 /**
@@ -150,14 +151,10 @@ export default function ItemsPage() {
 
   return (
     <main className="page page-wide">
+      <CurriculumNav active="items" manager />
       <div className="page-header">
-        <h1>研修一覧</h1>
-        <p>
-          研修の項目・教材・担当・動画の一覧です。
-          <a href="/training/portal/program" style={{ marginLeft: 8 }}>
-            新人研修の管理へ戻る
-          </a>
-        </p>
+        <h1>研修一覧(部品)</h1>
+        <p>研修の項目・教材・担当・動画の一覧です。カリキュラムを組み立てるときに、ここから選んで入れます。</p>
       </div>
 
       {message && <div className={`alert ${message.type === "error" ? "alert-error" : "alert-success"}`}>{message.text}</div>}

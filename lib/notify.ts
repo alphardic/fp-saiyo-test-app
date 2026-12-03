@@ -350,3 +350,49 @@ export async function sendVideoPipelineNotification(params: {
       <p><a href="${params.url}">${params.url}</a></p>`,
   });
 }
+
+/** カリキュラムに割り当てられた本人に、本人用ページのリンクを知らせる */
+export async function sendCurriculumAssignedNotification(params: {
+  to: string;
+  name: string;
+  curriculumName: string;
+  startDate: string;
+  url: string;
+  trainerName?: string;
+}): Promise<void> {
+  await sendAuthoringMail({
+    to: params.to,
+    subject: `【研修のご案内】「${params.curriculumName}」が始まります`,
+    html: `
+      <p>${escapeHtml(params.name)}さん</p>
+      <p>「${escapeHtml(params.curriculumName)}」の研修が ${escapeHtml(params.startDate)} から始まります。${
+        params.trainerName ? `指導者は ${escapeHtml(params.trainerName)}さんです。` : ""
+      }</p>
+      <p>毎日の予定・動画・テスト・指導者からの一言は、すべて次のページで見られます(ログインは要りません)。スマホのホーム画面に追加しておくと便利です。</p>
+      <p><a href="${params.url}">${params.url}</a></p>
+    `,
+  });
+}
+
+/** 指導者に、担当する新人が決まったことを知らせる */
+export async function sendTrainerAssignedNotification(params: {
+  to: string;
+  trainerName: string;
+  traineeNames: string[];
+  curriculumName: string;
+  startDate: string;
+  url: string;
+}): Promise<void> {
+  await sendAuthoringMail({
+    to: params.to,
+    subject: `【指導のお願い】${params.traineeNames.join("・")}さんの「${params.curriculumName}」`,
+    html: `
+      <p>${escapeHtml(params.trainerName)}さん</p>
+      <p>${escapeHtml(params.traineeNames.join("・"))}さんの「${escapeHtml(params.curriculumName)}」(${escapeHtml(
+        params.startDate
+      )}から)の指導者になりました。</p>
+      <p>毎日チェックする研修は、次のページの「今日」に出ます。</p>
+      <p><a href="${params.url}">${params.url}</a></p>
+    `,
+  });
+}

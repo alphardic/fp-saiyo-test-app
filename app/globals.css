@@ -764,3 +764,55 @@ table.table tbody tr:hover {
     overflow-x: auto !important;
   }
 }
+
+/* ---------- カリキュラム管理 ---------- */
+.cur-nav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 20px;
+  padding: 6px;
+  background: var(--color-navy);
+  border-radius: var(--radius-md);
+}
+.cur-nav a {
+  color: #fff;
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.cur-nav a:hover { background: var(--color-navy-light); }
+.cur-nav a.active { background: var(--color-gold-light); color: var(--color-navy); font-weight: 700; }
+.cur-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.cur-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.cur-card h2 { margin: 0; font-size: 19px; line-height: 1.4; }
+.cur-bar { display: flex; gap: 3px; height: 10px; border-radius: 5px; overflow: hidden; background: #eef1f5; }
+.cur-badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
+.cur-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--color-text-muted); }
+.cur-legend span { display: inline-flex; gap: 6px; align-items: center; }
+.cur-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.cur-board { border-collapse: separate; border-spacing: 4px; width: 100%; font-size: 13px; }
+.cur-board th { color: var(--color-text-muted); font-weight: 700; padding: 6px 2px; white-space: nowrap; }
+.cur-cell { height: 38px; min-width: 46px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 700; text-decoration: none; }
+.cur-cell.done { background: var(--color-success); color: #fff; }
+.cur-cell.now { background: var(--color-warning-bg); border: 2px solid var(--color-gold); color: var(--color-warning); }
+.cur-cell.late { background: var(--color-error); color: #fff; }
+.cur-cell.todo { background: #eef1f5; }
+.cur-week { display: grid; grid-template-columns: repeat(7, minmax(110px, 1fr)); gap: 8px; overflow-x: auto; }
+.cur-entry { border-radius: 10px; padding: 8px; background: #edf1f7; font-size: 13px; cursor: pointer; border: 2px solid transparent; text-align: left; font: inherit; font-size: 13px; color: inherit; width: 100%; }
+.cur-entry.selected { border-color: var(--color-gold); background: #fff8e6; }
+.cur-drop { border: 1.5px dashed #9aa9bb; border-radius: 10px; padding: 8px; text-align: center; font-size: 12px; color: var(--color-text-muted); background: transparent; width: 100%; font: inherit; font-size: 12px; cursor: pointer; }
+.cur-drop.armed { border-color: var(--color-gold); color: var(--color-navy); background: #fff8e6; font-weight: 700; }
+.cur-part { border: 1px solid var(--color-border); border-radius: 10px; padding: 8px 10px; display: flex; gap: 10px; align-items: center; background: #f8fafc; cursor: grab; width: 100%; text-align: left; font: inherit; color: inherit; }
+.cur-part.selected { border-color: var(--color-gold); background: #fff8e6; box-shadow: 0 0 0 2px rgba(184, 146, 63, 0.3); }
+.cur-part .swatch { width: 8px; align-self: stretch; border-radius: 4px; flex-shrink: 0; }
+.cur-phone { max-width: 480px; margin: 0 auto; }
+.cur-task { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.cur-task.late { border: 2px solid var(--color-error); }
+.cur-task.current { border: 2px solid var(--color-gold); }
+.cur-step { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; flex-shrink: 0; }
+.cur-tabs { position: sticky; bottom: 0; display: flex; background: var(--color-surface); border-top: 1px solid var(--color-border); padding: 6px 0 calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 10; }
+.cur-tabs button { flex: 1; background: none; border: 0; font: inherit; font-size: 13px; color: var(--color-text-muted); padding: 8px 0; cursor: pointer; }
+.cur-tabs button.active { color: var(--color-navy); font-weight: 700; }

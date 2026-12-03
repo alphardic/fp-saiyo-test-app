@@ -13,7 +13,12 @@ export async function GET(req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   return handleAuthoring(async () => {
     await requireManager(await resolveActor(req));
-    const body = (await req.json().catch(() => ({}))) as { startDate?: string; trainerId?: string | null; status?: string };
+    const body = (await req.json().catch(() => ({}))) as {
+      startDate?: string;
+      trainerId?: string | null;
+      status?: string;
+      weekendShift?: boolean;
+    };
     await updateTrainee(params.id, body);
     return { ok: true };
   });

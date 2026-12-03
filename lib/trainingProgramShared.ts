@@ -16,7 +16,7 @@ export type EntryKind =
 export const ENTRY_KINDS: { value: EntryKind; label: string; icon: string }[] = [
   { value: "lecture", label: "研修", icon: "📘" },
   { value: "self_study", label: "自習", icon: "✏️" },
-  { value: "test", label: "小テスト", icon: "📝" },
+  { value: "test", label: "テスト・小テスト", icon: "📝" },
   { value: "roleplay", label: "ロープレ・自己練習", icon: "🗣️" },
   { value: "exam", label: "ロープレ検定", icon: "🎯" },
   { value: "accompany", label: "同行", icon: "🚶" },
@@ -24,7 +24,8 @@ export const ENTRY_KINDS: { value: EntryKind; label: string; icon: string }[] = 
   { value: "task", label: "課題", icon: "📌" },
 ];
 
-export function kindLabel(kind: string): string {
+export function kindLabel(kind: string, hasAppTest = false): string {
+  if (hasAppTest) return "▶ 動画・テスト";
   const k = ENTRY_KINDS.find((x) => x.value === kind);
   return k ? `${k.icon} ${k.label}` : kind;
 }
@@ -122,12 +123,76 @@ export function isExamPassed(sheet: ExamSheet, grades: Record<string, string>): 
   return sheet.items.every((i) => PASSING_GRADES.includes(grades[i.no] as ExamGrade));
 }
 
-/** 入社日(YYYY-MM-DD)から day_no 日後の日付(YYYY-MM-DD)。土日も数える */
-export function entryDate(startDate: string, dayNo: number): string {
+/**
+ * 入社日(YYYY-MM-DD)から day_no 日後の日付(YYYY-MM-DD)。土日も数える。
+ * weekendShift なら、土日に当たる研修を次の月曜にずらす
+ */
+export function entryDate(startDate: string, dayNo: number, weekendShift = false): string {
   const [y, m, d] = startDate.split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d + dayNo));
+  if (weekendShift) {
+    const w = date.getUTCDay();
+    if (w === 6) date.setUTCDate(date.getUTCDate() + 2);
+    if (w === 0) date.setUTCDate(date.getUTCDate() + 1);
+  }
   return date.toISOString().slice(0, 10);
 }
+
+/** YYYY-MM-DD に日数を足す */
+export function addDays(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** 次に進む条件 */
+export type Gate = "test" | "ok" | "exam" | "none";
+
+export const GATES: { value: Gate; label: string; short: string }[] = [
+  { value: "test", label: "テストに合格したら", short: "テスト合格で次へ" },
+  { value: "ok", label: "指導者が「総合OK」を付けたら", short: "総合OKで次へ" },
+  { value: "exam", label: "検定に合格したら", short: "検定合格で次へ" },
+  { value: "none", label: "条件なし(次へ進むのを止めない)", short: "" },
+];
+
+/** 条件が決められていないときは、研修の種類とテストの有無から決める */
+export function resolveGate(entry: { gate?: string | null; kind: string; course_id?: string | null }): Gate {
+  const g = entry.gate as Gate | null | undefined;
+  if (g && GATES.some((x) => x.value === g)) {
+    // テストが付いていない研修は「テスト合格」を満たせないので、総合OKで判定する
+    return g === "test" && !entry.course_id ? "ok" : g;
+  }
+  if (entry.course_id) return "test";
+  if (entry.kind === "exam") return "exam";
+  if (entry.kind === "roleplay") return "ok";
+  return "none";
+}
+
+/** 期限(研修の日から何日以内)。決められていなければ3日 */
+export const DEFAULT_DUE_DAYS = 3;
+
+/** カリキュラムの色(種類ごと)。一覧の帯と組み立て画面で使う */
+export const KIND_COLORS: Record<string, string> = {
+  test: "#1c4266",
+  lecture: "#b8923f",
+  self_study: "#b8923f",
+  roleplay: "#6b8fb5",
+  exam: "#b3261e",
+  accompany: "#9aa9bb",
+  report: "#9aa9bb",
+  task: "#9aa9bb",
+};
+
+/** 一覧の帯で使う、種類のまとめ方 */
+export const KIND_GROUPS: { key: string; label: string; color: string; kinds: string[] }[] = [
+  { key: "video", label: "動画テスト", color: "#1c4266", kinds: [] },
+  { key: "lecture", label: "座学・自習・小テスト", color: "#b8923f", kinds: ["lecture", "self_study", "test"] },
+  { key: "roleplay", label: "ロープレ", color: "#6b8fb5", kinds: ["roleplay"] },
+  { key: "exam", label: "検定", color: "#b3261e", kinds: ["exam"] },
+  { key: "other", label: "同行・課題", color: "#9aa9bb", kinds: ["accompany", "report", "task"] },
+];
+
+/** 研修1件の、その人にとっての状態 */
+export type EntryState = "done" | "now" | "late" | "locked" | "todo";
 
 /** 今日(日本時間)の YYYY-MM-DD */
 export function todayJst(): string {

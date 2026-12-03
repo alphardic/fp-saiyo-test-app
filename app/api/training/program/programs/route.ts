@@ -4,7 +4,7 @@ import { ProgramError, createProgram, getProgram, requireManager, saveProgram } 
 
 /**
  * POST /api/training/program/programs
- * プログラムを作る。body: { name, description?, copyFrom? }(copyFrom を渡すと、そのプログラムの中身を写す)
+ * カリキュラムを作る。body: { name, description?, copyFrom? }(copyFrom を渡すと、そのカリキュラムの中身を写す)
  */
 export async function POST(req: NextRequest) {
   return handleAuthoring(async () => {
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
     await requireManager(actor);
     const body = (await req.json().catch(() => ({}))) as { name?: string; description?: string; copyFrom?: string };
     const name = body.name?.trim();
-    if (!name) throw new ProgramError("プログラム名を入力してください。", 400);
+    if (!name) throw new ProgramError("カリキュラム名を入力してください。", 400);
     const id = await createProgram(name.slice(0, 200), body.description?.trim() || null, actor.name);
     if (body.copyFrom) {
       const source = await getProgram(body.copyFrom);

@@ -348,9 +348,11 @@ export default function TraineeSchedule({
   mode,
   onSaveCheck,
   onSaveReflection,
+  focusEntryId,
 }: {
   view: TraineeView;
   mode: "staff" | "self";
+  focusEntryId?: string | null;
   onSaveCheck?: (entryId: string, value: Omit<TraineeCheck, "checkedBy" | "checkedAt">) => Promise<void>;
   onSaveReflection?: (r: TraineeReflection) => Promise<void>;
 }) {
@@ -363,7 +365,13 @@ export default function TraineeSchedule({
   const todayDay = days.find(([, es]) => es[0].date === today)?.[0] ?? null;
   const [showPast, setShowPast] = useState(false);
   const pastCount = days.filter(([, es]) => es[0].date < today).length;
-  const visible = showPast ? days : days.filter(([, es]) => es[0].date >= today || es.some((e) => e.canEvaluate && !e.check?.overallOk && !e.check?.done));
+  const visible = showPast
+    ? days
+    : days.filter(
+        ([, es]) =>
+          es[0].date >= today ||
+          es.some((e) => e.id === focusEntryId || (e.canEvaluate && !e.check?.overallOk && !e.check?.done))
+      );
 
   return (
     <div>
@@ -393,10 +401,10 @@ export default function TraineeSchedule({
               </span>
             </p>
             {entries.map((e) => (
-              <div key={e.id} style={{ padding: "8px 0", borderTop: "1px solid #eef2f7" }}>
+              <div key={e.id} id={`entry-${e.id}`} style={{ padding: "8px 0", borderTop: "1px solid #eef2f7", scrollMarginTop: 16 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                   <div>
-                    <span className="text-muted" style={{ fontSize: 12 }}>{kindLabel(e.kind)}</span>
+                    <span className="text-muted" style={{ fontSize: 12 }}>{kindLabel(e.kind, !!e.testPath)}</span>
                     {e.ownerName && <span className="text-muted" style={{ fontSize: 12 }}> ・担当 {e.ownerName}さん</span>}
                     <div style={{ fontWeight: 600 }}>{e.title}</div>
                   </div>
