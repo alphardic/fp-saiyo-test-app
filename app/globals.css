@@ -800,7 +800,7 @@ table.table tbody tr:hover {
 .cur-cell.now { background: var(--color-warning-bg); border: 2px solid var(--color-gold); color: var(--color-warning); }
 .cur-cell.late { background: var(--color-error); color: #fff; }
 .cur-cell.todo { background: #eef1f5; }
-.cur-week { display: grid; grid-template-columns: repeat(7, minmax(110px, 1fr)); gap: 8px; overflow-x: auto; }
+.cur-week { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
 .cur-entry { border-radius: 10px; padding: 8px; background: #edf1f7; font-size: 13px; cursor: pointer; border: 2px solid transparent; text-align: left; font: inherit; font-size: 13px; color: inherit; width: 100%; }
 .cur-entry.selected { border-color: var(--color-gold); background: #fff8e6; }
 .cur-drop { border: 1.5px dashed #9aa9bb; border-radius: 10px; padding: 8px; text-align: center; font-size: 12px; color: var(--color-text-muted); background: transparent; width: 100%; font: inherit; font-size: 12px; cursor: pointer; }
@@ -816,3 +816,4 @@ table.table tbody tr:hover {
 .cur-tabs { position: sticky; bottom: 0; display: flex; background: var(--color-surface); border-top: 1px solid var(--color-border); padding: 6px 0 calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 10; }
 .cur-tabs button { flex: 1; background: none; border: 0; font: inherit; font-size: 13px; color: var(--color-text-muted); padding: 8px 0; cursor: pointer; }
 .cur-tabs button.active { color: var(--color-navy); font-weight: 700; }
+aside select, aside input, aside textarea { max-width: 100%; box-sizing: border-box; }

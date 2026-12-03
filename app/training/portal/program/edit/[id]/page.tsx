@@ -469,7 +469,18 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
         {/* 選んだ研修の設定 */}
         <aside
           className="card"
-          style={{ flex: "1 1 280px", maxWidth: 340, margin: 0, position: "sticky", top: 84, border: sel ? "2px solid var(--color-gold)" : undefined }}
+          style={{
+            flex: "1 1 280px",
+            maxWidth: 340,
+            margin: 0,
+            position: "sticky",
+            top: 84,
+            // 画面より背が高くなるので、設定の欄だけでスクロールできるようにする
+            maxHeight: "calc(100vh - 100px)",
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+            border: sel ? "2px solid var(--color-gold)" : undefined,
+          }}
         >
           {!sel ? (
             <div style={{ fontSize: 14 }}>
