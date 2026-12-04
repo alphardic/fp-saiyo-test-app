@@ -18,6 +18,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const body = (await req.json().catch(() => ({}))) as { pages?: { page: number; text: string; image?: string }[] };
     const pages = (body.pages ?? []).slice(0, 300);
     if (pages.length === 0) throw new AuthoringError("先にスライドのPDFを選んでください。", 400);
+    // 元の文字起こしがあるのに、作業者がまだ確認していない(研修用に書き換えた文章を確定していない)
+    if (row.transcript_raw.trim() && row.transcript_status !== "confirmed") {
+      throw new AuthoringError("先に、研修用に書き換えた文字起こしを確認して「この内容で確定する」を押してください。", 400);
+    }
 
     const result = await generateSlideNarration({
       title: row.title,

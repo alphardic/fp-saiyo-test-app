@@ -32,7 +32,14 @@ export interface SlideVideoRow {
   id: string;
   author_employee_id: string | null;
   title: string;
+  /** 研修用に書き換えた(作業者が確定した)文章。原稿づくりに使う */
   transcript: string;
+  /** 元の文字起こし(Zoom など) */
+  transcript_raw: string;
+  /** none: まだ / draft: 書き換え済み・確認待ち / confirmed: 作業者が確定 */
+  transcript_status: "none" | "draft" | "confirmed";
+  /** AIからの確認事項 */
+  transcript_notes: string[];
   key_message: string | null;
   pdf_path: string | null;
   page_count: number;
@@ -45,7 +52,7 @@ export interface SlideVideoRow {
 }
 
 const COLUMNS =
-  "id, author_employee_id, title, transcript, key_message, pdf_path, page_count, slides, voice, speaking_rate, course_id, created_at, updated_at";
+  "id, author_employee_id, title, transcript, transcript_raw, transcript_status, transcript_notes, key_message, pdf_path, page_count, slides, voice, speaking_rate, course_id, created_at, updated_at";
 
 function requireAuthor(actor: Actor): string {
   if (actor.kind !== "author") throw new SlideVideoError("社員用ページからログインしてください。", 400);
@@ -96,6 +103,9 @@ export async function updateSlideVideo(
   body: {
     title?: string;
     transcript?: string;
+    transcriptRaw?: string;
+    transcriptStatus?: "none" | "draft" | "confirmed";
+    transcriptNotes?: string[];
     keyMessage?: string | null;
     slides?: SlideRow[];
     pageCount?: number;
@@ -108,6 +118,11 @@ export async function updateSlideVideo(
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (body.title !== undefined) update.title = body.title.trim().slice(0, 200);
   if (body.transcript !== undefined) update.transcript = body.transcript.slice(0, 200000);
+  if (body.transcriptRaw !== undefined) update.transcript_raw = body.transcriptRaw.slice(0, 400000);
+  if (body.transcriptStatus !== undefined) {
+    update.transcript_status = ["none", "draft", "confirmed"].includes(body.transcriptStatus) ? body.transcriptStatus : "none";
+  }
+  if (body.transcriptNotes !== undefined) update.transcript_notes = body.transcriptNotes.slice(0, 50).map((n) => String(n).slice(0, 500));
   if (body.keyMessage !== undefined) update.key_message = body.keyMessage?.trim().slice(0, 2000) || null;
   if (body.pageCount !== undefined) update.page_count = Math.max(0, Math.min(300, Math.round(body.pageCount)));
   if (body.pdfPath !== undefined) {

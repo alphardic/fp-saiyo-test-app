@@ -35,6 +35,9 @@ interface Video {
   id: string;
   title: string;
   transcript: string;
+  transcript_raw: string;
+  transcript_status: "none" | "draft" | "confirmed";
+  transcript_notes: string[];
   key_message: string | null;
   pdf_path: string | null;
   page_count: number;
@@ -84,7 +87,13 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   const [video, setVideo] = useState<Video | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
   const [title, setTitle] = useState("");
+  /** 研修用に書き換えた(作業者が確定する)文章 */
   const [transcript, setTranscript] = useState("");
+  /** 元の文字起こし(Zoom など) */
+  const [transcriptRaw, setTranscriptRaw] = useState("");
+  const [transcriptStatus, setTranscriptStatus] = useState<"none" | "draft" | "confirmed">("none");
+  const [transcriptNotes, setTranscriptNotes] = useState<string[]>([]);
+  const [compare, setCompare] = useState(false);
   const [keyMessage, setKeyMessage] = useState("");
   const [slides, setSlides] = useState<Slide[]>([]);
   const [voice, setVoice] = useState("");
@@ -128,6 +137,10 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
       setVoices(d.voices);
       setTitle(d.video.title);
       setTranscript(d.video.transcript);
+      setTranscriptRaw(d.video.transcript_raw ?? "");
+      // 書き換え機能より前に貼った文字起こしは、そのまま確定済みとして扱う
+      setTranscriptStatus(d.video.transcript_status ?? (d.video.transcript ? "confirmed" : "none"));
+      setTranscriptNotes(d.video.transcript_notes ?? []);
       setKeyMessage(d.video.key_message ?? "");
       setSlides(d.video.slides);
       setVoice(d.video.voice);
@@ -158,7 +171,7 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
     setMessage(null);
-    const release = ["render", "upload", "script"].includes(key) ? await keepScreenOn() : () => undefined;
+    const release = ["render", "upload", "script", "rewrite"].includes(key) ? await keepScreenOn() : () => undefined;
     try {
       await fn();
     } catch (e) {
@@ -172,7 +185,7 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   async function save() {
     await api(`/api/training/authoring/slide-videos/${params.id}`, {
       method: "PATCH",
-      json: { title, transcript, keyMessage, slides, voice, speakingRate: rate },
+      json: { title, transcript, transcriptRaw, transcriptStatus, keyMessage, slides, voice, speakingRate: rate },
     });
     setDirty(false);
   }
@@ -213,8 +226,44 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
 
   async function chooseTranscriptFile(file: File) {
     const text = cleanTranscript(await file.text());
-    setTranscript((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
+    setTranscriptRaw((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
     setDirty(true);
+  }
+
+  /** Zoom などの文字起こしを、AIが研修用の文章に書き換える(確認待ちになる) */
+  async function rewriteTranscript() {
+    if (transcriptStatus !== "none" && !confirm("今の「研修用の文章」は、AIが書き換え直したものに置き換わります(手で直したところも消えます)。書き換え直しますか？")) return;
+    await run("rewrite", async () => {
+      await save();
+      setPdfProgress("AIが文字起こしを研修用に書き換えています(1時間の会議で1〜3分)…");
+      const d = await api<{ text: string; notes: string[] }>(`/api/training/authoring/slide-videos/${params.id}/rewrite`, {
+        method: "POST",
+        json: { raw: transcriptRaw },
+      });
+      setTranscript(d.text);
+      setTranscriptNotes(d.notes);
+      setTranscriptStatus("draft");
+      setCompare(true);
+      setDirty(false);
+      setMessage({ type: "info", text: "書き換えました。内容を読んで、必要なら直してから「この内容で確定する」を押してください。" });
+      window.setTimeout(() => document.getElementById("sv-rewritten")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+    });
+    setPdfProgress(null);
+  }
+
+  async function confirmTranscript(useRaw = false) {
+    await run("confirm", async () => {
+      const text = useRaw ? transcriptRaw.trim() : transcript.trim();
+      if (!text) throw new Error("文章が空です。");
+      await api(`/api/training/authoring/slide-videos/${params.id}`, {
+        method: "PATCH",
+        json: { transcript: text, transcriptRaw, transcriptStatus: "confirmed", ...(useRaw ? { transcriptNotes: [] } : {}) },
+      });
+      setTranscript(text);
+      setTranscriptStatus("confirmed");
+      if (useRaw) setTranscriptNotes([]);
+      setMessage({ type: "success", text: "文字起こしを確定しました。この文章をもとに原稿を作ります。" });
+    });
   }
 
   async function makeScript() {
@@ -327,6 +376,8 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   const disabled = busy !== null;
   const totalSec = slides.reduce((sum, s) => sum + estimateSeconds(s.narration, rate), 0);
   const hasScript = slides.some((s) => s.narration.trim());
+  /** 元の文字起こしがあるのに、作業者がまだ確定していない */
+  const waitingConfirm = !!transcriptRaw.trim() && transcriptStatus !== "confirmed";
   const renderable = canRenderVideo();
 
   return (
@@ -386,19 +437,19 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
             </p>
           </div>
           <div className="field">
-            <label htmlFor="sv-transcript">話した内容の文字起こし({transcript.length.toLocaleString()}字)</label>
+            <label htmlFor="sv-raw">話した内容の文字起こし(Zoom の文字起こしをそのまま入れて大丈夫です。{transcriptRaw.length.toLocaleString()}字)</label>
             <textarea
-              id="sv-transcript"
+              id="sv-raw"
               rows={6}
-              placeholder="セミナーや会議の録音を文字にしたものを貼り付けます。無くても、スライドだけで原稿を作れます。"
-              value={transcript}
+              placeholder="Zoom の文字起こし(.vtt)や、会議の録音を文字にしたものを貼り付けます。無くても、スライドだけで原稿を作れます。"
+              value={transcriptRaw}
               onChange={(e) => {
-                setTranscript(e.target.value);
+                setTranscriptRaw(e.target.value);
                 setDirty(true);
               }}
             />
             <label style={{ fontSize: 13, fontWeight: 400, marginTop: 6, display: "block" }}>
-              テキストファイルから読み込む(.txt / 字幕の .srt .vtt):{" "}
+              ファイルから読み込む(Zoom の .vtt / .txt / 字幕の .srt):{" "}
               <input
                 type="file"
                 accept=".txt,.srt,.vtt,text/plain"
@@ -410,7 +461,97 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
                 }}
               />
             </label>
+            {transcriptRaw.trim() && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={rewriteTranscript} disabled={disabled}>
+                  {busy === "rewrite" ? "AIが書き換えています..." : transcriptStatus === "none" ? "AIで研修用に書き換える" : "AIで書き換え直す"}
+                </button>
+                {transcriptStatus === "none" && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => confirmTranscript(true)} disabled={disabled}>
+                    書き換えずに、そのまま使う
+                  </button>
+                )}
+              </div>
+            )}
           </div>
+
+          {transcriptStatus !== "none" && (
+            <div
+              id="sv-rewritten"
+              style={{
+                border: `2px solid ${transcriptStatus === "confirmed" ? "var(--color-success)" : "var(--color-gold)"}`,
+                borderRadius: 12,
+                padding: 14,
+                marginBottom: 16,
+                scrollMarginTop: 16,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <b>研修用に書き換えた文章({transcript.length.toLocaleString()}字)</b>
+                <span
+                  className="cur-badge"
+                  style={
+                    transcriptStatus === "confirmed"
+                      ? { background: "var(--color-success-bg)", color: "var(--color-success)" }
+                      : { background: "var(--color-warning-bg)", color: "var(--color-warning)" }
+                  }
+                >
+                  {transcriptStatus === "confirmed" ? "✅ 確定済み" : "確認待ち"}
+                </span>
+              </div>
+              {transcriptStatus === "draft" && (
+                <p className="text-muted" style={{ fontSize: 13, margin: "6px 0" }}>
+                  AIが書き換えた文章です。内容が合っているか読んで、違うところは直接直してから「この内容で確定する」を押してください。確定した文章をもとに、動画の原稿を作ります。
+                </p>
+              )}
+              {transcriptNotes.length > 0 && (
+                <div className="alert alert-info" style={{ margin: "8px 0", fontSize: 14 }}>
+                  <b>AIからの確認事項</b>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                    {transcriptNotes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <label style={{ fontSize: 13, fontWeight: 400, display: "flex", gap: 6, alignItems: "center", margin: "6px 0" }}>
+                <input type="checkbox" style={{ width: "auto" }} checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+                元の文字起こしと見比べる
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: compare ? "repeat(auto-fit, minmax(min(100%, 320px), 1fr))" : "1fr", gap: 10 }}>
+                {compare && (
+                  <div>
+                    <div className="text-muted" style={{ fontSize: 12, marginBottom: 4 }}>元の文字起こし(読むだけ)</div>
+                    <textarea aria-label="元の文字起こし" rows={16} value={transcriptRaw} readOnly style={{ background: "#f8fafc" }} />
+                  </div>
+                )}
+                <div>
+                  {compare && <div className="text-muted" style={{ fontSize: 12, marginBottom: 4 }}>研修用の文章(直せます)</div>}
+                  <textarea
+                    id="sv-transcript"
+                    aria-label="研修用に書き換えた文章"
+                    rows={16}
+                    value={transcript}
+                    onChange={(e) => {
+                      setTranscript(e.target.value);
+                      if (transcriptStatus === "confirmed") setTranscriptStatus("draft");
+                      setDirty(true);
+                    }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
+                {transcriptStatus === "draft" ? (
+                  <button type="button" className="btn btn-primary" onClick={() => confirmTranscript(false)} disabled={disabled || !transcript.trim()}>
+                    {busy === "confirm" ? "確定しています..." : "この内容で確定する"}
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 13, color: "var(--color-success)" }}>✅ 確定済みです。文章を直すと「確認待ち」に戻ります。</span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="field">
             <label htmlFor="sv-key">この研修で一番伝えたいこと(任意)</label>
             <input
@@ -424,10 +565,16 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
             />
           </div>
           {pdfProgress && <div className="alert alert-info">{pdfProgress}(画面は開いたままにしてください)</div>}
-          <button className="btn btn-primary" onClick={makeScript} disabled={disabled || !doc}>
+          <button className="btn btn-primary" onClick={makeScript} disabled={disabled || !doc || waitingConfirm}>
             {busy === "script" ? "AIが原稿を作っています..." : hasScript ? "AIに原稿を作り直してもらう" : "AIに原稿を作ってもらう"}
           </button>
-          {!doc && <span className="text-muted" style={{ fontSize: 13, marginLeft: 8 }}>先にPDFを選んでください。</span>}
+          {!doc ? (
+            <span className="text-muted" style={{ fontSize: 13, marginLeft: 8 }}>先にPDFを選んでください。</span>
+          ) : waitingConfirm ? (
+            <span style={{ fontSize: 13, marginLeft: 8, color: "var(--color-warning)" }}>
+              先に文字起こしを{transcriptStatus === "none" ? "書き換えるか「そのまま使う」を押して" : "確認して「この内容で確定する」を押して"}ください。
+            </span>
+          ) : null}
         </div>
       </section>
 
