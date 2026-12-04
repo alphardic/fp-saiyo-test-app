@@ -306,21 +306,21 @@ export default function TrainingPortalHomePage() {
       <div className="section">
         <div className="section-title">
           <span className="dot" />
-          <h2>研修動画から研修を作る</h2>
+          <h2>研修を作る</h2>
         </div>
         <div className="card">
           <p className="text-muted" style={{ marginTop: 0 }}>
-            動画をアップロードすると、Vimeo への登録、AIによるタイトル・説明文・サムネイル・テストの作成、カリキュラムへの追加まで順番に進められます。
+            動画・スライド・Zoom の文字起こし・資料のどれからでも、AIがテスト付きの研修を作ります。「研修を作る」で、手元の材料に合わせた作り方を選べます。
           </p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <a className="btn btn-primary" href="/training/portal/video-new">
-              動画をアップロードして作る
+            <a className="btn btn-primary" href="/training/portal/create">
+              研修を作る(作り方を選ぶ)
+            </a>
+            <a className="btn btn-outline" href="/training/portal/video-new">
+              動画をアップして作る
             </a>
             <a className="btn btn-outline" href="/training/portal/slide-video">
-              スライドと文字起こしから動画を作る
-            </a>
-            <a className="btn btn-outline" href="/training/portal/program">
-              カリキュラムを開く
+              スライド・文字起こしから作る
             </a>
           </div>
         </div>

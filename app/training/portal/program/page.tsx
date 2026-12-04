@@ -5,6 +5,16 @@ import { useRouter } from "next/navigation";
 import CurriculumNav from "@/components/CurriculumNav";
 import { PORTAL_HOME_PATH, PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { KIND_GROUPS } from "@/lib/trainingProgramShared";
+import { TrainingIcon, type TrainingIconKind } from "@/components/TrainingIcons";
+
+/** 中身の種類ごとのアイコン */
+const GROUP_ICON: Record<string, TrainingIconKind> = {
+  video: "video",
+  lecture: "doc",
+  roleplay: "roleplay",
+  exam: "exam",
+  other: "doc",
+};
 
 /**
  * カリキュラムの一覧(研修責任者)。
@@ -87,7 +97,7 @@ export default function CurriculumListPage() {
       <CurriculumNav active="list" manager />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap", marginBottom: 20 }}>
         <div>
-          <h1 style={{ margin: "0 0 4px", fontSize: 28 }}>カリキュラム</h1>
+          <h1 style={{ margin: "0 0 4px", fontSize: 28 }}>カリキュラムを組む</h1>
           <p className="text-muted" style={{ margin: 0 }}>
             研修一覧と動画テストを、日ごとに並べたセットです。人に割り当てると、本人にリンクが1つ届きます。
             <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
@@ -96,7 +106,7 @@ export default function CurriculumListPage() {
           </p>
         </div>
         <button className="btn btn-primary" onClick={() => setCreating(!creating)}>
-          + 新しく作る
+          + 新しいカリキュラムを作る
         </button>
       </div>
 
@@ -154,79 +164,46 @@ export default function CurriculumListPage() {
                 )}
               </div>
               {p.description && <p className="text-muted" style={{ margin: 0, fontSize: 14 }}>{p.description}</p>}
-              <div className="cur-bar" aria-hidden="true">
-                {KIND_GROUPS.filter((g) => p.groups[g.key] > 0).map((g) => (
-                  <div key={g.key} style={{ flexGrow: p.groups[g.key], background: g.color }} />
-                ))}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                {p.entryCount === 0 ? (
+                  <span className="text-muted" style={{ fontSize: 13 }}>まだ中身がありません。②で組み立てます。</span>
+                ) : (
+                  <>
+                    <span className="text-muted" style={{ fontSize: 13 }}>{p.days}日・{p.entryCount}件:</span>
+                    {KIND_GROUPS.filter((g) => p.groups[g.key] > 0).map((g) => (
+                      <span
+                        key={g.key}
+                        style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 13, padding: "2px 8px 2px 2px", borderRadius: 99, background: "#f4f6f9" }}
+                      >
+                        <TrainingIcon kind={GROUP_ICON[g.key]} label={g.label} />
+                        {g.label} {p.groups[g.key]}
+                      </span>
+                    ))}
+                  </>
+                )}
               </div>
-              <p className="text-muted" style={{ margin: 0, fontSize: 13 }}>
-                {p.entryCount === 0
-                  ? "まだ中身がありません"
-                  : `${p.days}日・${p.entryCount}件(` +
-                    KIND_GROUPS.filter((g) => p.groups[g.key] > 0)
-                      .map((g) => `${g.label} ${p.groups[g.key]}`)
-                      .join(" / ") +
-                    ")"}
-              </p>
-              <div style={{ borderTop: "1px solid var(--color-border)", paddingTop: 12, display: "flex", gap: 8, flexWrap: "wrap", marginTop: "auto" }}>
-                <a className="btn btn-outline btn-sm" style={{ flex: 1 }} href={`/training/portal/program/edit/${p.id}`}>
-                  中身を編集
+              <div className="cur-steps" style={{ marginTop: "auto" }}>
+                <a href={`/training/portal/create?program=${p.id}`} title="このカリキュラムに入れる研修(動画・テスト)を作る">
+                  <span>①</span>研修を作る
                 </a>
-                <a
-                  className="btn btn-sm"
-                  style={{ flex: 1, background: "var(--color-gold)", color: "var(--color-navy)", fontWeight: 700 }}
-                  href={`/training/portal/program/assign?program=${p.id}`}
-                >
-                  人に割り当てる
+                <a href={`/training/portal/program/edit/${p.id}`} title="研修を日ごとに並べ、次に進む条件を決める">
+                  <span>②</span>カリキュラムを組む
+                </a>
+                <a href={`/training/portal/program/assign?program=${p.id}`} title="受ける人と開始日を決めて、リンクを送る">
+                  <span>③</span>招待する
+                </a>
+                <a href={`/training/portal/program/progress?program=${p.id}`} title="受けている人の進み具合を見る">
+                  <span>④</span>進み具合を確認する
                 </a>
               </div>
-              {p.activeTrainees > 0 && (
-                <a href={`/training/portal/program/progress?program=${p.id}`} style={{ fontSize: 13 }}>
-                  進み具合を見る
-                </a>
-              )}
             </article>
           ))}
         </div>
       )}
 
-      <div className="cur-legend" style={{ marginTop: 14 }}>
-        {KIND_GROUPS.map((g) => (
-          <span key={g.key}>
-            <i style={{ background: g.color }} />
-            {g.label}
-          </span>
-        ))}
-      </div>
-
-      <section className="card" style={{ marginTop: 24 }}>
-        <h2 style={{ margin: "0 0 12px", fontSize: 17 }}>気にかけたい人</h2>
-        {data.watchlist.length === 0 ? (
-          <p className="text-muted" style={{ margin: 0 }}>期限切れの人や、振り返りが止まっている人はいません。</p>
-        ) : (
-          <div className="cur-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 10 }}>
-            {data.watchlist.map((w) => (
-              <a
-                key={w.traineeId + w.reason}
-                href={`/training/portal/program/trainee/${w.traineeId}`}
-                style={{
-                  display: "block",
-                  textDecoration: "none",
-                  color: "inherit",
-                  borderRadius: 10,
-                  padding: 12,
-                  background: w.level === "late" ? "var(--color-error-bg)" : "var(--color-warning-bg)",
-                  fontSize: 14,
-                }}
-              >
-                <b>{w.name}さん</b> {w.program}
-                <br />
-                <span style={{ color: w.level === "late" ? "var(--color-error)" : "var(--color-warning)" }}>{w.reason}</span>
-              </a>
-            ))}
-          </div>
-        )}
-      </section>
+      <p className="text-muted" style={{ fontSize: 13, marginTop: 16 }}>
+        カードの ①〜④ を順番に進めます。遅れている人や振り返りが止まっている人は「④ 進み具合を確認する」に出ます。
+      </p>
     </main>
   );
 }

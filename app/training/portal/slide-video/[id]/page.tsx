@@ -12,8 +12,11 @@ import {
   openPdf,
   pageText,
   playSpeech,
+  drawTextSlide,
+  pdfSlides,
   renderPage,
   renderSlideVideo,
+  textSlides,
   type PdfDoc,
   type RenderProgress,
 } from "@/lib/slideVideoRender";
@@ -101,6 +104,15 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   const [dirty, setDirty] = useState(false);
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  /** 作り方(研修を作る画面から): both / slides / transcript */
+  const [mode, setMode] = useState<string | null>(null);
+  /** 入れる予定のカリキュラム(研修を作る画面から) */
+  const [programId, setProgramId] = useState<string | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setMode(q.get("mode"));
+    setProgramId(q.get("program"));
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
   const [playing, setPlaying] = useState<number | null>(null);
@@ -159,6 +171,19 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   useEffect(() => {
     load();
   }, [load]);
+
+  // 文字から描くスライドは、文字を直すたびに見本の絵を描き直す
+  useEffect(() => {
+    if (doc || !video || video.pdf_path || slides.length === 0) return;
+    const t = window.setTimeout(() => {
+      const next: Record<number, string> = {};
+      for (const s of slides) {
+        next[s.page] = drawTextSlide(s.text, 480, { cover: s.page === 1, pageNo: s.page, total: slides.length }).toDataURL("image/jpeg", 0.8);
+      }
+      setThumbs(next);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [doc, video, slides]);
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -291,6 +316,25 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
     setPdfProgress(null);
   }
 
+  /** PDF が無いとき: 確定した文字起こしから、AIがスライド(見出し・箇条書き)と原稿を作る */
+  async function makeSlidesFromTranscript() {
+    if (slides.some((s) => s.narration.trim()) && !confirm("今のスライドと原稿は、AIが作り直したものに置き換わります。作り直しますか？")) return;
+    await run("script", async () => {
+      await save();
+      setPdfProgress("AIがスライドと原稿を作っています(1〜3分)…");
+      const d = await api<{ slides: Slide[]; title: string }>(`/api/training/authoring/slide-videos/${params.id}/script-from-transcript`, {
+        method: "POST",
+      });
+      setVideo((v) => (v ? { ...v, pdf_path: null } : v));
+      setSlides(d.slides);
+      if (!title.trim()) setTitle(d.title);
+      setDirty(false);
+      setMessage({ type: "success", text: `スライド${d.slides.length}枚と原稿ができました。下の「2. 原稿を手直しする」で、スライドの文字と原稿を確かめてください。` });
+      document.getElementById("step-2")?.scrollIntoView({ behavior: "smooth" });
+    });
+    setPdfProgress(null);
+  }
+
   // ---- 2. 原稿
   async function preview(page: number) {
     stopRef.current?.();
@@ -316,13 +360,13 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
 
   // ---- 3. 動画
   async function render() {
-    if (!doc) return;
+    if (!doc && !generated) return;
     await run("render", async () => {
       await save();
       if (result) URL.revokeObjectURL(result.url);
       setResult(null);
       const out = await renderSlideVideo({
-        doc,
+        source: doc ? pdfSlides(doc) : textSlides(slides),
         slides: slides.map((s) => ({ pageNo: s.page, narration: s.narration })),
         synthesize: async (text) => {
           let lastError: unknown = null;
@@ -360,7 +404,7 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
       await tusUpload(result.blob, created.uploadLink, setUploadRatio);
       await api(`/api/training/authoring/slide-videos/${params.id}/finish`, { method: "POST", json: { courseId: created.courseId } });
       setUploadRatio(null);
-      router.push(`/training/portal/video-new?courseId=${created.courseId}`);
+      router.push(`/training/portal/video-new?courseId=${created.courseId}${programId ? `&program=${programId}` : ""}`);
     });
     setUploadRatio(null);
   }
@@ -378,6 +422,8 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   const hasScript = slides.some((s) => s.narration.trim());
   /** 元の文字起こしがあるのに、作業者がまだ確定していない */
   const waitingConfirm = !!transcriptRaw.trim() && transcriptStatus !== "confirmed";
+  /** PDF を使わず、AIが文字から作ったスライド */
+  const generated = !doc && !video.pdf_path && slides.length > 0;
   const renderable = canRenderVideo();
 
   return (
@@ -407,6 +453,13 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
           <h2>1. 材料を入れて、AIに原稿を作ってもらう</h2>
         </div>
         <div className="card">
+          <div className="alert alert-info" style={{ fontSize: 14 }}>
+            {mode === "transcript"
+              ? "文字起こしだけで作れます。PDFは選ばずに、下の「話した内容の文字起こし」に入れて、書き換え → 確定 → 「AIにスライドと原稿を作ってもらう」の順に進めてください。"
+              : mode === "slides"
+                ? "スライドだけで作れます。PDFを選んで「AIに原稿を作ってもらう」を押してください(文字起こしは空のままで大丈夫です)。"
+                : "スライドのPDFと文字起こしを入れて、文字起こしを確定してから「AIに原稿を作ってもらう」を押してください。PDFが無いときは、AIがスライドも作ります。"}
+          </div>
           <div className="field">
             <label htmlFor="sv-title">研修の名前(空ならAIが付けます)</label>
             <input
@@ -565,11 +618,21 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
             />
           </div>
           {pdfProgress && <div className="alert alert-info">{pdfProgress}(画面は開いたままにしてください)</div>}
-          <button className="btn btn-primary" onClick={makeScript} disabled={disabled || !doc || waitingConfirm}>
-            {busy === "script" ? "AIが原稿を作っています..." : hasScript ? "AIに原稿を作り直してもらう" : "AIに原稿を作ってもらう"}
-          </button>
-          {!doc ? (
-            <span className="text-muted" style={{ fontSize: 13, marginLeft: 8 }}>先にPDFを選んでください。</span>
+          {doc ? (
+            <button className="btn btn-primary" onClick={makeScript} disabled={disabled || waitingConfirm}>
+              {busy === "script" ? "AIが原稿を作っています..." : hasScript ? "AIに原稿を作り直してもらう" : "AIに原稿を作ってもらう"}
+            </button>
+          ) : (
+            <button
+              className="btn btn-primary"
+              onClick={makeSlidesFromTranscript}
+              disabled={disabled || waitingConfirm || !transcript.trim() || transcriptStatus !== "confirmed"}
+            >
+              {busy === "script" ? "AIがスライドと原稿を作っています..." : generated ? "AIにスライドと原稿を作り直してもらう" : "AIにスライドと原稿を作ってもらう"}
+            </button>
+          )}
+          {!doc && !transcriptRaw.trim() ? (
+            <span className="text-muted" style={{ fontSize: 13, marginLeft: 8 }}>スライドのPDFか、文字起こしを入れてください。</span>
           ) : waitingConfirm ? (
             <span style={{ fontSize: 13, marginLeft: 8, color: "var(--color-warning)" }}>
               先に文字起こしを{transcriptStatus === "none" ? "書き換えるか「そのまま使う」を押して" : "確認して「この内容で確定する」を押して"}ください。
@@ -640,7 +703,7 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
 
         {slides.length === 0 ? (
           <div className="card">
-            <p className="text-muted" style={{ margin: 0 }}>PDFを選ぶと、ここにスライドが並びます。</p>
+            <p className="text-muted" style={{ margin: 0 }}>PDFを選ぶか、文字起こしからAIにスライドを作ってもらうと、ここにスライドが並びます。</p>
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -660,6 +723,24 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
                   </div>
                 </div>
                 <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                  {generated && (
+                    <>
+                      <label htmlFor={`t-${s.page}`} style={{ fontSize: 13, fontWeight: 700 }}>
+                        スライドの文字(1行目が見出し、2行目から「・」で箇条書き)
+                      </label>
+                      <textarea
+                        id={`t-${s.page}`}
+                        rows={4}
+                        value={s.text}
+                        onChange={(e) => {
+                          const next = [...slides];
+                          next[i] = { ...s, text: e.target.value };
+                          setSlides(next);
+                          setDirty(true);
+                        }}
+                      />
+                    </>
+                  )}
                   <label htmlFor={`n-${s.page}`} style={{ fontSize: 13, fontWeight: 700 }}>
                     読み上げ原稿({s.narration.length}字)
                   </label>
@@ -724,7 +805,7 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
                   </p>
                 </div>
               )}
-              <button className="btn btn-primary" onClick={render} disabled={disabled || !doc || !hasScript}>
+              <button className="btn btn-primary" onClick={render} disabled={disabled || (!doc && !generated) || !hasScript}>
                 {busy === "render" ? "動画を作っています..." : result ? "もう一度動画を作る" : "動画を作る"}
               </button>
               {!hasScript && <span className="text-muted" style={{ fontSize: 13, marginLeft: 8 }}>先に原稿を作ってください。</span>}

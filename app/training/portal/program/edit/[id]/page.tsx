@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import CurriculumNav from "@/components/CurriculumNav";
+import { TrainingIconLegend, TrainingIcons, type TrainingIconKind } from "@/components/TrainingIcons";
 import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import {
   DEFAULT_DUE_DAYS,
@@ -243,15 +244,20 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
   }
 
   const q = search.trim();
-  const parts: { part: Part; title: string; sub: string; color: string }[] = [
+  const parts: { part: Part; title: string; sub: string; color: string; icons: TrainingIconKind[] }[] = [
     ...(filter !== "item"
       ? data.courses
           .filter((c) => !q || c.name.includes(q))
           .map((c) => ({
             part: { type: "course" as const, id: c.id },
             title: c.name,
-            sub: `${c.hasVideo ? "動画テスト" : "テスト"}・知識ポイント${c.points}${c.status !== "active" ? "・作成中" : ""}`,
+            sub: `知識ポイント${c.points}${c.status !== "active" ? "・作成中" : "・配布中"}`,
             color: KIND_COLORS.test,
+            icons: [
+              ...(c.hasVideo ? (["video"] as const) : []),
+              "test" as const,
+              ...(c.status !== "active" ? (["draft"] as const) : []),
+            ],
           }))
       : []),
     ...(filter !== "course"
@@ -262,6 +268,11 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
             title: i.title,
             sub: [i.category, i.section].filter(Boolean).join("・") || "研修一覧",
             color: i.course_id ? KIND_COLORS.test : KIND_COLORS.lecture,
+            icons: [
+              ...(i.video_url ? [(/youtu|vimeo|works\.do|dropbox/.test(i.video_url) ? "video" : "doc") as TrainingIconKind] : []),
+              ...(i.materials && !i.video_url ? (["doc"] as const) : []),
+              ...(i.course_id ? (["test"] as const) : []),
+            ],
           }))
       : []),
   ];
@@ -322,6 +333,7 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
               </button>
             ))}
           </div>
+          <TrainingIconLegend kinds={["video", "test", "doc", "draft"]} />
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {parts.length === 0 && <span className="text-muted" style={{ fontSize: 13 }}>該当する部品がありません</span>}
             {parts.map((p) => (
@@ -339,7 +351,10 @@ export default function CurriculumBuilderPage({ params }: { params: { id: string
                 <span className="swatch" style={{ background: p.color }} />
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 14, fontWeight: 700 }}>{p.title}</span>
-                  <span style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)" }}>{p.sub}</span>
+                  <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 2 }}>
+                    <TrainingIcons kinds={p.icons} />
+                    <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{p.sub}</span>
+                  </span>
                 </span>
               </button>
             ))}
