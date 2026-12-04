@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { portalHeaders, PORTAL_HOME_PATH, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
 import { canvasToPngBase64, drawThumbnail, type ThumbnailCopy } from "@/lib/trainingThumbnail";
 import { chunkCount, chunkToWavBase64, decodeAudio } from "@/lib/videoAudio";
+import { tusUpload } from "@/lib/tusUpload";
 
 /**
  * 研修動画から研修を作る(社員用ポータル)。
@@ -82,55 +83,9 @@ async function keepScreenOn(): Promise<() => void> {
 
 const LONG_TASKS = new Set(["upload", "stage"]);
 
-const CHUNK_BYTES = 16 * 1024 * 1024;
 /** 音声を預けるときの1区切りの長さ(秒。サーバーの区切りと同じ)と、同時に送る数 */
 const AUDIO_CHUNK_SEC = 60;
 const AUDIO_PARALLEL = 3;
-
-/** tus 方式で Vimeo に動画を送る。送れた位置を Vimeo に確かめて、続きから送る */
-async function tusUpload(file: File, uploadLink: string, onProgress: (ratio: number) => void): Promise<void> {
-  const tusOffset = async (): Promise<number | null> => {
-    const head = await fetch(uploadLink, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } }).catch(() => null);
-    const confirmed = head?.ok ? head.headers.get("Upload-Offset") : null;
-    return confirmed ? Number(confirmed) : null;
-  };
-  // 開き直したときは、前回送れたところから
-  let offset = (await tusOffset()) ?? 0;
-  let failures = 0;
-  onProgress(offset / file.size);
-  while (offset < file.size) {
-    const chunk = file.slice(offset, Math.min(offset + CHUNK_BYTES, file.size));
-    try {
-      const next = await new Promise<number>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("PATCH", uploadLink);
-        xhr.setRequestHeader("Tus-Resumable", "1.0.0");
-        xhr.setRequestHeader("Upload-Offset", String(offset));
-        xhr.setRequestHeader("Content-Type", "application/offset+octet-stream");
-        xhr.upload.onprogress = (e) => onProgress((offset + e.loaded) / file.size);
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            const header = xhr.getResponseHeader("Upload-Offset");
-            resolve(header ? Number(header) : offset + chunk.size);
-          } else {
-            reject(new Error(`送信に失敗しました(${xhr.status})`));
-          }
-        };
-        xhr.onerror = () => reject(new Error("通信が切れました"));
-        xhr.send(chunk);
-      });
-      offset = next;
-      failures = 0;
-      onProgress(offset / file.size);
-    } catch (e) {
-      failures += 1;
-      if (failures > 5) throw e;
-      await new Promise((r) => setTimeout(r, 2000 * failures));
-      const confirmed = await tusOffset();
-      if (confirmed !== null) offset = confirmed;
-    }
-  }
-}
 
 function StepTitle({ n, title, done }: { n: number | string; title: string; done?: boolean }) {
   return (
@@ -662,6 +617,9 @@ function VideoNewPageInner() {
           動画をアップロードすると、文字起こし・タイトル・テストづくりまでAIが自動で進めます。送信が終われば画面を閉じても大丈夫です。待っている間に、伝えたいことや招待する人を入れておけます。
           <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
             ポータルのトップへ戻る
+          </a>
+          <a href="/training/portal/slide-video" style={{ marginLeft: 8 }}>
+            動画が無いときは、スライドと文字起こしから作る
           </a>
         </p>
       </div>

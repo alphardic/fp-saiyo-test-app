@@ -10,6 +10,7 @@ export default function CurriculumNav({ active, manager }: { active: string; man
     { key: "today", label: "今日のチェック", href: "/training/portal/program/today" },
     ...(manager ? [{ key: "items", label: "研修一覧(部品)", href: "/training/portal/program/items" }] : []),
     { key: "video", label: "動画から作る", href: "/training/portal/video-new" },
+    { key: "slide", label: "スライドから動画を作る", href: "/training/portal/slide-video" },
   ];
   return (
     <nav className="cur-nav" aria-label="カリキュラム管理">

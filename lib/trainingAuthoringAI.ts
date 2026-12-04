@@ -492,3 +492,72 @@ ${params.sourceNotes}
     maxTokens: 8000,
   });
 }
+
+export interface SlideNarrationInput {
+  page: number;
+  /** スライドから取り出した文字 */
+  text: string;
+  /** スライドの画像(JPEG の base64)。無ければ文字だけで考える */
+  imageBase64?: string;
+}
+
+/**
+ * スライド(PDF)と、話した内容の文字起こしから、スライドごとの読み上げ原稿を作る。
+ * 研修動画の「女性の声で読み上げるスライド動画」に使う。
+ */
+export async function generateSlideNarration(params: {
+  title: string;
+  slides: SlideNarrationInput[];
+  transcript: string;
+  keyMessage?: string | null;
+}): Promise<{ title: string; slides: { page: number; narration: string }[] }> {
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  for (const s of params.slides) {
+    content.push({ type: "text", text: `# スライド ${s.page}\n${s.text.trim() || "(文字なし)"}` });
+    if (s.imageBase64) {
+      content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: s.imageBase64 } });
+    }
+  }
+  content.push({
+    type: "text",
+    text: `# 研修の名前(仮)
+${params.title || "(未定)"}
+${params.keyMessage?.trim() ? `\n# 作成者が一番伝えたいこと\n${params.keyMessage.trim()}\n` : ""}
+# 話した内容の文字起こし(セミナー・会議などの録音を文字にしたもの。言い間違い・聞き間違いを含む)
+${params.transcript.trim() || "(なし。スライドの内容だけで原稿を作る)"}
+
+# 依頼
+上のスライド全${params.slides.length}枚それぞれに、女性の声で読み上げる研修動画の原稿を作ってください。
+- 文字起こしの話の流れと言い回しを生かし、そのスライドで話していた内容を、そのスライドの原稿に割り当てる
+- 話し言葉の「です・ます」調。聞いて分かる短い文にする(1文60字まで)
+- 1枚あたり150〜450字(30秒〜1分半)。表紙・目次などは1〜2文でよい
+- スライドと文字起こしにない数字・事実は足さない。文字起こしの言い間違い・聞き間違いは、スライドに合わせて直す
+- 「えー」「あのー」などの言いよどみ、雑談、参加者とのやり取りは入れない
+- 読み上げで誤読しやすいもの(記号・英略語・「〜」・矢印)は、読み方どおりに書く(例: NISA→ニーサ、〜→から)
+- title: 研修の名前(30字以内)`,
+  });
+  return callJson<{ title: string; slides: { page: number; narration: string }[] }>({
+    system: `あなたはFP(ファイナンシャルプランナー)事務所「アルファFP」の社内研修の編集担当です。
+社員向けの研修動画を、スライドと話した内容の文字起こしから作ります。受講者は社内の営業担当・FPです。`,
+    content,
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        slides: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { page: { type: "integer" }, narration: { type: "string" } },
+            required: ["page", "narration"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["title", "slides"],
+      additionalProperties: false,
+    },
+    effort: "medium",
+    maxTokens: 32000,
+  });
+}
