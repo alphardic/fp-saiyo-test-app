@@ -38,3 +38,14 @@ create policy "admins can read training_slide_videos"
 insert into storage.buckets (id, name, public)
 values ('training-slides', 'training-slides', false)
 on conflict (id) do nothing;
+
+-- ------------------------------------------------------------
+-- Zoom などの文字起こしを、AIが研修用の文章に書き換え、作業者が確認して確定する
+-- transcript には「研修用に書き換えた(確定した)文章」、transcript_raw には元の文字起こしを入れる
+-- transcript_status: none(まだ)/ draft(書き換え済み・確認待ち)/ confirmed(作業者が確定)
+-- transcript_notes: AIからの確認事項 ["聞き取れなかった言葉…", ...]
+-- ------------------------------------------------------------
+alter table public.training_slide_videos
+  add column if not exists transcript_raw text not null default '',
+  add column if not exists transcript_status text not null default 'none',
+  add column if not exists transcript_notes jsonb not null default '[]'::jsonb;

@@ -561,3 +561,52 @@ ${params.transcript.trim() || "(なし。スライドの内容だけで原稿を
     maxTokens: 32000,
   });
 }
+
+/**
+ * Zoom などの会議・セミナーの文字起こし(話者名・時刻・言いよどみ・聞き間違いを含む)を、
+ * 研修の材料として使える文章に書き換える。作業者が確認して確定してから、動画の原稿づくりに使う。
+ * notes には、作業者に確かめてほしいこと(聞き間違いを直した箇所・消した個人情報・判断に迷った箇所)を入れる。
+ */
+export async function rewriteTranscriptForTraining(params: {
+  raw: string;
+  title?: string;
+  keyMessage?: string | null;
+}): Promise<{ text: string; notes: string[] }> {
+  return callJson<{ text: string; notes: string[] }>({
+    system: `あなたはFP(ファイナンシャルプランナー)事務所「アルファFP」の社内研修の編集担当です。
+Zoom で行ったセミナーや社内勉強会の文字起こしを、社員向けの研修の材料として読める文章に書き換えます。
+受講者は社内の営業担当・FPです。内容を変えずに、読みやすく整理するのが仕事です。`,
+    content: [
+      {
+        type: "text",
+        text: `# 研修の名前(仮)
+${params.title?.trim() || "(未定)"}
+${params.keyMessage?.trim() ? `\n# 作成者が一番伝えたいこと\n${params.keyMessage.trim()}\n` : ""}
+# 元の文字起こし(Zoom など。話者名・言いよどみ・聞き間違いを含む)
+${params.raw.trim()}
+
+# 依頼
+上の文字起こしを、研修の材料として使える文章に書き換えてください。
+- 話の順番は変えず、話題ごとに「■ 見出し」を付けて区切る
+- 講師の話を中心に、「です・ます」調の読みやすい文章にする。言いよどみ(えー、あのー)・言い直し・相づち・雑談・接続確認(聞こえますか 等)・休憩の案内は消す
+- 参加者の質問と講師の回答で研修に役立つものは、最後に「■ 質疑応答」としてまとめる
+- 数字・制度名・商品名は元のまま。聞き間違いと思われる言葉は、前後の流れから正しいものに直す
+- お客様の氏名・会社名・電話番号など個人が分かる情報は「(お客様)」などに置き換える
+- 元にない内容・数字は足さない
+- text: 書き換えた文章(見出しと本文。マークダウンの # や ** は使わない)
+- notes: 作業者に確かめてほしいことを箇条書きで(例: 「『だんしん』を『団信』と直しました」「◯◯さんの名前を消しました」「12分ごろの数字が聞き取れず、そのままにしています」)。無ければ空の配列`,
+      },
+    ],
+    schema: {
+      type: "object",
+      properties: {
+        text: { type: "string" },
+        notes: { type: "array", items: { type: "string" } },
+      },
+      required: ["text", "notes"],
+      additionalProperties: false,
+    },
+    effort: "medium",
+    maxTokens: 32000,
+  });
+}

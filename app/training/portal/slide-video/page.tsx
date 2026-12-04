@@ -80,7 +80,7 @@ export default function SlideVideoListPage() {
           </button>
         </div>
         <p className="text-muted" style={{ fontSize: 13, marginBottom: 0 }}>
-          用意するもの: スライドのPDF(PowerPoint は「ファイル → エクスポート → PDF」で保存)と、話した内容の文字起こし(貼り付けかテキストファイル)。動画の組み立ては PC の Google Chrome で行います。
+          用意するもの: スライドのPDF(PowerPoint は「ファイル → エクスポート → PDF」で保存)と、話した内容の文字起こし(Zoom の文字起こしをそのまま入れてOK。AIが研修用に書き換え、内容を確認してから使います)。動画の組み立ては PC の Google Chrome で行います。
         </p>
       </div>
 
