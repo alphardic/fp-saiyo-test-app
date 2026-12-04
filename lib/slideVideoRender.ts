@@ -1,0 +1,301 @@
+/**
+ * スライド(PDF)と読み上げ音声から、ブラウザの中で研修動画を組み立てる(PC の Chrome 向け)。
+ *
+ * - PDF は pdf.js(public/vendor に同梱)でページごとに画像と文字を取り出す
+ * - 読み上げ音声(MP3)は 48kHz に変換してつなげ、スライドごとに少し間をあける
+ * - WebCodecs で H.264 + AAC の MP4 にする。使えないブラウザでは VP9/VP8 + Opus の WebM にする
+ * - スライドは動かない絵なので、1秒に4コマで十分(ファイルも小さくなる)
+ * メモリを食わないよう、スライド1枚ずつ「音声を作る → 絵と音を足す」を繰り返す。
+ */
+
+import { ArrayBufferTarget as Mp4Target, Muxer as Mp4Muxer } from "mp4-muxer";
+import { ArrayBufferTarget as WebmTarget, Muxer as WebmMuxer } from "webm-muxer";
+
+// アプリに同梱した pdf.js(社内のネットワークで外部のサイトが止められていても動くように)
+const PDFJS = "/vendor/pdfjs-3.11.174/pdf.min.js";
+const PDFJS_WORKER = "/vendor/pdfjs-3.11.174/pdf.worker.min.js";
+
+interface PdfPage {
+  getViewport(o: { scale: number }): { width: number; height: number };
+  render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown }): { promise: Promise<void> };
+  getTextContent(): Promise<{ items: { str?: string; hasEOL?: boolean }[] }>;
+}
+export interface PdfDoc {
+  numPages: number;
+  getPage(n: number): Promise<PdfPage>;
+}
+interface PdfJs {
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument(src: string | { data: ArrayBuffer }): { promise: Promise<PdfDoc> };
+}
+
+declare global {
+  interface Window {
+    pdfjsLib?: PdfJs;
+  }
+}
+
+async function loadPdfJs(): Promise<PdfJs> {
+  if (window.pdfjsLib) return window.pdfjsLib;
+  await new Promise<void>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = PDFJS;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("PDFを読む部品を読み込めませんでした。通信を確かめてください。"));
+    document.head.appendChild(s);
+  });
+  const lib = window.pdfjsLib!;
+  lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+  return lib;
+}
+
+export async function openPdf(src: string | ArrayBuffer): Promise<PdfDoc> {
+  const lib = await loadPdfJs();
+  try {
+    return await lib.getDocument(typeof src === "string" ? src : { data: src }).promise;
+  } catch {
+    throw new Error("PDFを開けませんでした。PowerPoint の「ファイル → エクスポート → PDF」で保存したものを選んでください。");
+  }
+}
+
+/** ページを、幅 width px の絵にする */
+export async function renderPage(doc: PdfDoc, pageNo: number, width: number): Promise<HTMLCanvasElement> {
+  const page = await doc.getPage(pageNo);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: width / base.width });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return canvas;
+}
+
+export async function pageText(doc: PdfDoc, pageNo: number): Promise<string> {
+  const page = await doc.getPage(pageNo);
+  const content = await page.getTextContent();
+  return content.items
+    .map((i) => (i.str ?? "") + (i.hasEOL ? "\n" : ""))
+    .join("")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+export function canvasToJpegBase64(canvas: HTMLCanvasElement, quality = 0.7): string {
+  return canvas.toDataURL("image/jpeg", quality).split(",")[1];
+}
+
+// ---------------------------------------------------------------- 音声
+
+const SAMPLE_RATE = 48000;
+
+/** MP3(base64)の並びを 48kHz・モノラルの1本の音にする。文と文の間に gapSec 秒の間を入れる */
+export async function decodeSpeech(mp3s: string[], gapSec = 0.25): Promise<Float32Array> {
+  const parts: Float32Array[] = [];
+  for (const b64 of mp3s) {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const ctx = new OfflineAudioContext(1, SAMPLE_RATE, SAMPLE_RATE);
+    const buf = await ctx.decodeAudioData(bytes.buffer);
+    const mono = new Float32Array(buf.length);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) mono[i] += d[i] / buf.numberOfChannels;
+    }
+    parts.push(mono, new Float32Array(Math.round(gapSec * SAMPLE_RATE)));
+  }
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Float32Array(total);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/** 試聴: MP3 を順番に鳴らす。止めるときは返した関数を呼ぶ */
+export function playSpeech(mp3s: string[], onEnd?: () => void): () => void {
+  let stopped = false;
+  let current: HTMLAudioElement | null = null;
+  const playAt = (i: number) => {
+    if (stopped || i >= mp3s.length) {
+      onEnd?.();
+      return;
+    }
+    current = new Audio(`data:audio/mpeg;base64,${mp3s[i]}`);
+    current.onended = () => playAt(i + 1);
+    current.play().catch(() => onEnd?.());
+  };
+  playAt(0);
+  return () => {
+    stopped = true;
+    current?.pause();
+  };
+}
+
+// ---------------------------------------------------------------- 組み立て
+
+export function canRenderVideo(): boolean {
+  return typeof window !== "undefined" && "VideoEncoder" in window && "AudioEncoder" in window;
+}
+
+const WIDTH = 1920;
+const HEIGHT = 1080;
+const FPS = 4;
+/** スライドの最後に入れる間(秒) */
+const TAIL_SEC = 0.8;
+/** 原稿が空のスライドを見せる長さ(秒) */
+const SILENT_SEC = 3;
+
+type Format = { kind: "mp4"; video: string; audio: "aac" } | { kind: "webm"; video: string; audio: "opus" };
+
+async function pickFormat(): Promise<Format> {
+  const v = (codec: string) =>
+    VideoEncoder.isConfigSupported({ codec, width: WIDTH, height: HEIGHT, bitrate: 1_500_000, framerate: FPS })
+      .then((r) => !!r.supported)
+      .catch(() => false);
+  const a = (codec: string) =>
+    AudioEncoder.isConfigSupported({ codec, sampleRate: SAMPLE_RATE, numberOfChannels: 1, bitrate: 96000 })
+      .then((r) => !!r.supported)
+      .catch(() => false);
+  if ((await v("avc1.640028")) && (await a("mp4a.40.2"))) return { kind: "mp4", video: "avc1.640028", audio: "aac" };
+  if (await a("opus")) {
+    if (await v("vp09.00.40.08")) return { kind: "webm", video: "vp09.00.40.08", audio: "opus" };
+    if (await v("vp8")) return { kind: "webm", video: "vp8", audio: "opus" };
+  }
+  throw new Error("このブラウザでは動画を組み立てられません。PC の Google Chrome で開いてください。");
+}
+
+export interface RenderSlide {
+  pageNo: number;
+  narration: string;
+}
+
+export interface RenderProgress {
+  slide: number;
+  total: number;
+  stage: "speech" | "encode" | "finish";
+}
+
+/**
+ * スライドと原稿から動画を作る。synthesize には「原稿 → MP3(base64)の並び」を渡す(サーバーの読み上げ)。
+ */
+export async function renderSlideVideo(params: {
+  doc: PdfDoc;
+  slides: RenderSlide[];
+  synthesize: (text: string) => Promise<string[]>;
+  onProgress: (p: RenderProgress) => void;
+}): Promise<{ blob: Blob; ext: "mp4" | "webm"; durationSec: number }> {
+  const format = await pickFormat();
+  const muxer =
+    format.kind === "mp4"
+      ? new Mp4Muxer({
+          target: new Mp4Target(),
+          video: { codec: "avc", width: WIDTH, height: HEIGHT, frameRate: FPS },
+          audio: { codec: "aac", sampleRate: SAMPLE_RATE, numberOfChannels: 1 },
+          fastStart: "in-memory",
+        })
+      : new WebmMuxer({
+          target: new WebmTarget(),
+          video: { codec: format.video === "vp8" ? "V_VP8" : "V_VP9", width: WIDTH, height: HEIGHT, frameRate: FPS },
+          audio: { codec: "A_OPUS", sampleRate: SAMPLE_RATE, numberOfChannels: 1 },
+        });
+
+  let failure: unknown = null;
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (e) => (failure = e),
+  });
+  videoEncoder.configure({
+    codec: format.video,
+    width: WIDTH,
+    height: HEIGHT,
+    bitrate: 1_500_000,
+    framerate: FPS,
+    ...(format.kind === "mp4" ? { avc: { format: "avc" as const } } : {}),
+  });
+  const audioEncoder = new AudioEncoder({
+    output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+    error: (e) => (failure = e),
+  });
+  audioEncoder.configure({ codec: format.kind === "mp4" ? "mp4a.40.2" : "opus", sampleRate: SAMPLE_RATE, numberOfChannels: 1, bitrate: 96000 });
+
+  const frame = document.createElement("canvas");
+  frame.width = WIDTH;
+  frame.height = HEIGHT;
+  const ctx = frame.getContext("2d")!;
+
+  const waitQueues = async () => {
+    while (videoEncoder.encodeQueueSize > 6 || audioEncoder.encodeQueueSize > 20) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    if (failure) throw failure;
+  };
+
+  let samplesDone = 0; // 音の通し番号(48kHz)
+  let framesDone = 0; // 絵の通し番号
+  for (let i = 0; i < params.slides.length; i++) {
+    const s = params.slides[i];
+    params.onProgress({ slide: i + 1, total: params.slides.length, stage: "speech" });
+    const speech = s.narration.trim() ? await decodeSpeech(await params.synthesize(s.narration)) : new Float32Array(0);
+    const tail = Math.round((speech.length ? TAIL_SEC : SILENT_SEC) * SAMPLE_RATE);
+    const audio = new Float32Array(speech.length + tail);
+    audio.set(speech);
+
+    // 絵: ページを 1920×1080 に収めて白い余白を付ける
+    params.onProgress({ slide: i + 1, total: params.slides.length, stage: "encode" });
+    const page = await renderPage(params.doc, s.pageNo, WIDTH);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    const scale = Math.min(WIDTH / page.width, HEIGHT / page.height);
+    const w = page.width * scale;
+    const h = page.height * scale;
+    ctx.drawImage(page, (WIDTH - w) / 2, (HEIGHT - h) / 2, w, h);
+
+    const endSample = samplesDone + audio.length;
+    const endFrame = Math.round((endSample / SAMPLE_RATE) * FPS);
+    for (; framesDone < endFrame; framesDone++) {
+      const vf = new VideoFrame(frame, { timestamp: Math.round((framesDone * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+      // スライドの切り替わりと、2秒ごとにキーフレーム(先送りしたときにすぐ映るように)
+      videoEncoder.encode(vf, { keyFrame: framesDone % (FPS * 2) === 0 || framesDone === Math.round((samplesDone / SAMPLE_RATE) * FPS) });
+      vf.close();
+      await waitQueues();
+    }
+
+    const STEP = 4800; // 0.1秒ずつ
+    for (let o = 0; o < audio.length; o += STEP) {
+      const part = audio.subarray(o, Math.min(o + STEP, audio.length));
+      const ad = new AudioData({
+        format: "f32-planar",
+        sampleRate: SAMPLE_RATE,
+        numberOfFrames: part.length,
+        numberOfChannels: 1,
+        timestamp: Math.round(((samplesDone + o) * 1e6) / SAMPLE_RATE),
+        data: part.slice(),
+      });
+      audioEncoder.encode(ad);
+      ad.close();
+      await waitQueues();
+    }
+    samplesDone = endSample;
+  }
+
+  params.onProgress({ slide: params.slides.length, total: params.slides.length, stage: "finish" });
+  await videoEncoder.flush();
+  await audioEncoder.flush();
+  if (failure) throw failure;
+  muxer.finalize();
+  const buffer = (muxer.target as Mp4Target | WebmTarget).buffer;
+  return {
+    blob: new Blob([buffer], { type: format.kind === "mp4" ? "video/mp4" : "video/webm" }),
+    ext: format.kind,
+    durationSec: samplesDone / SAMPLE_RATE,
+  };
+}
+
+/** 原稿の読み上げ時間の目安(秒)。日本語の読み上げは1秒に約7文字 */
+export function estimateSeconds(text: string, rate = 1): number {
+  return text.trim() ? text.trim().length / (7 * rate) + TAIL_SEC : SILENT_SEC;
+}

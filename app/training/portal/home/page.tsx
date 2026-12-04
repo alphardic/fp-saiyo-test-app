@@ -316,6 +316,9 @@ export default function TrainingPortalHomePage() {
             <a className="btn btn-primary" href="/training/portal/video-new">
               動画をアップロードして作る
             </a>
+            <a className="btn btn-outline" href="/training/portal/slide-video">
+              スライドと文字起こしから動画を作る
+            </a>
             <a className="btn btn-outline" href="/training/portal/program">
               カリキュラムを開く
             </a>
