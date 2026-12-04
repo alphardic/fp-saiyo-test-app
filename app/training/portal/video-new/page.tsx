@@ -142,7 +142,8 @@ function VideoNewPageInner() {
   const [inviteeIds, setInviteeIds] = useState<string[]>([]);
   const [employeeFilter, setEmployeeFilter] = useState("");
   const [curricula, setCurricula] = useState<Curriculum[]>([]);
-  const [curriculumId, setCurriculumId] = useState("");
+  // 研修を作る画面で、カリキュラムを決めてから来たときは、そのカリキュラムを選んでおく
+  const [curriculumId, setCurriculumId] = useState(searchParams.get("program") ?? "");
   const [newCurriculumName, setNewCurriculumName] = useState("");
   const [dayLabel, setDayLabel] = useState("");
   const [curriculumManager, setCurriculumManager] = useState(false);

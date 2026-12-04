@@ -610,3 +610,60 @@ ${params.raw.trim()}
     maxTokens: 32000,
   });
 }
+
+/**
+ * スライドが無いとき: 研修用に整えた文字起こしから、スライド(見出しと箇条書き)と読み上げ原稿を作る。
+ * スライドは画面で描く(白地に見出しと箇条書き)ので、文字だけで返す。
+ */
+export async function generateSlidesFromTranscript(params: {
+  transcript: string;
+  title?: string;
+  keyMessage?: string | null;
+}): Promise<{ title: string; slides: { title: string; bullets: string[]; narration: string }[] }> {
+  return callJson<{ title: string; slides: { title: string; bullets: string[]; narration: string }[] }>({
+    system: `あなたはFP(ファイナンシャルプランナー)事務所「アルファFP」の社内研修の編集担当です。
+社員向けの研修動画を、話した内容(研修用に整えた文字起こし)から作ります。受講者は社内の営業担当・FPです。`,
+    content: [
+      {
+        type: "text",
+        text: `# 研修の名前(仮)
+${params.title?.trim() || "(未定)"}
+${params.keyMessage?.trim() ? `\n# 作成者が一番伝えたいこと\n${params.keyMessage.trim()}\n` : ""}
+# 話した内容(作業者が確認済み)
+${params.transcript.trim()}
+
+# 依頼
+この内容を、女性の声で読み上げるスライド動画にします。スライドと、スライドごとの読み上げ原稿を作ってください。
+- 1枚目は表紙(title に研修の名前、bullets に「この研修で分かること」を2〜3個)
+- 話の流れの順に、1枚で1つの話題。全体で6〜20枚(元の長さに合わせる)。最後は「まとめ」
+- title: スライドの見出し(20字以内)
+- bullets: スライドに載せる要点を2〜4個(各30字以内、体言止め)。数字は元のまま
+- narration: そのスライドの読み上げ原稿。話し言葉の「です・ます」調、1文60字まで、1枚150〜450字。元にない数字・事実は足さない。誤読しやすい記号・英略語は読み方どおりに書く(NISA→ニーサ、〜→から)
+- title(全体): 研修の名前(30字以内)`,
+      },
+    ],
+    schema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        slides: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              bullets: { type: "array", items: { type: "string" } },
+              narration: { type: "string" },
+            },
+            required: ["title", "bullets", "narration"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["title", "slides"],
+      additionalProperties: false,
+    },
+    effort: "medium",
+    maxTokens: 32000,
+  });
+}

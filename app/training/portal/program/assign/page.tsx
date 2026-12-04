@@ -123,7 +123,7 @@ function AssignInner() {
 
   return (
     <main className="page page-wide">
-      <CurriculumNav active="list" manager />
+      <CurriculumNav active="invite" manager />
       <h1 style={{ margin: "0 0 16px", fontSize: 28 }}>人に割り当てる</h1>
       {message && <div className={`alert ${message.type === "error" ? "alert-error" : "alert-success"}`}>{message.text}</div>}
 

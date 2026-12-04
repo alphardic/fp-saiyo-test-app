@@ -173,6 +173,104 @@ export interface RenderSlide {
   narration: string;
 }
 
+/** スライドの絵を作る(PDF のページ、または文字から描いたスライド) */
+export type SlideSource = (slide: RenderSlide, width: number) => Promise<HTMLCanvasElement>;
+
+/** PDF のページをスライドの絵にする */
+export function pdfSlides(doc: PdfDoc): SlideSource {
+  return (slide, width) => renderPage(doc, slide.pageNo, width);
+}
+
+// ---------------------------------------------------------------- 文字から描くスライド
+
+/** 長い文字を、幅に収まるよう折り返す(日本語は1文字ずつ) */
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const ch of text) {
+    if (ctx.measureText(line + ch).width > maxWidth && line) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/**
+ * 「1行目が見出し、2行目から『・』の箇条書き」の文字から、16:9 のスライドを描く。
+ * 1枚目(表紙)は紺の地に大きな見出し、2枚目からは紺の帯の見出しと白地の箇条書き。
+ */
+export function drawTextSlide(text: string, width: number, opts: { cover?: boolean; pageNo?: number; total?: number } = {}): HTMLCanvasElement {
+  const W = width;
+  const H = Math.round((width * 9) / 16);
+  const u = W / 1920;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  const font = (size: number, weight = 700) => `${weight} ${Math.round(size * u)}px "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Meiryo", sans-serif`;
+  const [titleRaw = "", ...rest] = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const bullets = rest.map((b) => b.replace(/^[・\-•●]\s*/, ""));
+  const navy = "#0f2942";
+  const gold = "#b8923f";
+
+  if (opts.cover) {
+    ctx.fillStyle = navy;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = gold;
+    ctx.fillRect(160 * u, 492 * u, 220 * u, 8 * u);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = font(96);
+    const titleLines = wrapLines(ctx, titleRaw, 1600 * u).slice(0, 3);
+    titleLines.forEach((l, i) => ctx.fillText(l, 160 * u, (440 - (titleLines.length - 1 - i) * 120) * u));
+    ctx.font = font(44, 500);
+    ctx.fillStyle = "#d4b467";
+    bullets.slice(0, 3).forEach((b, i) => ctx.fillText(b, 160 * u, (600 + i * 70) * u));
+  } else {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = navy;
+    ctx.fillRect(0, 0, W, 200 * u);
+    ctx.fillStyle = gold;
+    ctx.fillRect(0, 200 * u, W, 8 * u);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = font(72);
+    const t = wrapLines(ctx, titleRaw, 1700 * u)[0] ?? "";
+    ctx.fillText(t, 110 * u, 128 * u);
+    let y = 340 * u;
+    for (const b of bullets.slice(0, 5)) {
+      ctx.font = font(54, 500);
+      const lines = wrapLines(ctx, b, 1540 * u).slice(0, 2);
+      ctx.fillStyle = gold;
+      ctx.beginPath();
+      ctx.arc(140 * u, y - 18 * u, 12 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#1a2433";
+      lines.forEach((l, i) => ctx.fillText(l, 190 * u, y + i * 72 * u));
+      y += (lines.length * 72 + 56) * u;
+    }
+  }
+  ctx.font = font(26, 500);
+  ctx.fillStyle = opts.cover ? "#c9d3e0" : "#64748b";
+  ctx.fillText("Alpha Financial Planners", 110 * u, H - 50 * u);
+  if (opts.pageNo && opts.total && !opts.cover) {
+    const label = `${opts.pageNo} / ${opts.total}`;
+    ctx.fillText(label, W - 110 * u - ctx.measureText(label).width, H - 50 * u);
+  }
+  return canvas;
+}
+
+/** 文字から描くスライド(1枚目は表紙) */
+export function textSlides(slides: { page: number; text: string }[]): SlideSource {
+  return async (slide, width) => {
+    const s = slides.find((x) => x.page === slide.pageNo);
+    return drawTextSlide(s?.text ?? "", width, { cover: slide.pageNo === 1, pageNo: slide.pageNo, total: slides.length });
+  };
+}
+
 export interface RenderProgress {
   slide: number;
   total: number;
@@ -183,7 +281,7 @@ export interface RenderProgress {
  * スライドと原稿から動画を作る。synthesize には「原稿 → MP3(base64)の並び」を渡す(サーバーの読み上げ)。
  */
 export async function renderSlideVideo(params: {
-  doc: PdfDoc;
+  source: SlideSource;
   slides: RenderSlide[];
   synthesize: (text: string) => Promise<string[]>;
   onProgress: (p: RenderProgress) => void;
@@ -246,7 +344,7 @@ export async function renderSlideVideo(params: {
 
     // 絵: ページを 1920×1080 に収めて白い余白を付ける
     params.onProgress({ slide: i + 1, total: params.slides.length, stage: "encode" });
-    const page = await renderPage(params.doc, s.pageNo, WIDTH);
+    const page = await params.source(s, WIDTH);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     const scale = Math.min(WIDTH / page.width, HEIGHT / page.height);

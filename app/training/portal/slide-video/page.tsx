@@ -43,7 +43,10 @@ export default function SlideVideoListPage() {
     setError(null);
     try {
       const d = await portalApi<{ id: string }>("/api/training/authoring/slide-videos", { method: "POST", json: { title } });
-      if (d) router.push(`/training/portal/slide-video/${d.id}`);
+      // 研修を作る画面から来たときの作り方・カリキュラムを、そのまま引き継ぐ
+      const q = new URLSearchParams(window.location.search);
+      const keep = ["mode", "program"].filter((k) => q.get(k)).map((k) => `${k}=${encodeURIComponent(q.get(k)!)}`).join("&");
+      if (d) router.push(`/training/portal/slide-video/${d.id}${keep ? `?${keep}` : ""}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

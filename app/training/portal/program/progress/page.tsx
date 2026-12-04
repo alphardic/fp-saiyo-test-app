@@ -43,6 +43,7 @@ function ProgressInner() {
   const searchParams = useSearchParams();
   const [board, setBoard] = useState<Board | null>(null);
   const [manager, setManager] = useState(false);
+  const [watchlist, setWatchlist] = useState<{ name: string; program: string; reason: string; level: "late" | "warn"; traineeId: string }[]>([]);
   const [programId, setProgramId] = useState(searchParams.get("program") ?? "");
   const [error, setError] = useState<string | null>(null);
 
@@ -51,11 +52,14 @@ function ProgressInner() {
       try {
         const [b, o] = await Promise.all([
           portalApi<Board>(`/api/training/program/progress${id ? `?program=${id}` : ""}`),
-          portalApi<{ manager: boolean }>("/api/training/program"),
+          portalApi<{ manager: boolean; watchlist: { name: string; program: string; reason: string; level: "late" | "warn"; traineeId: string }[] }>(
+            "/api/training/program"
+          ),
         ]);
         if (!b || !o) return router.replace(PORTAL_LOGIN_PATH);
         setBoard(b);
         setManager(o.manager);
+        setWatchlist(o.watchlist ?? []);
         if (b.program) setProgramId(b.program.id);
       } catch (e) {
         setError((e as Error).message);
@@ -115,6 +119,33 @@ function ProgressInner() {
           </select>
         )}
       </div>
+
+      {watchlist.length > 0 && (
+        <section className="card" style={{ marginBottom: 16 }}>
+          <h2 style={{ margin: "0 0 10px", fontSize: 17 }}>気にかけたい人(すべてのカリキュラム)</h2>
+          <div className="cur-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 10 }}>
+            {watchlist.map((w) => (
+              <a
+                key={w.traineeId + w.reason}
+                href={`/training/portal/program/trainee/${w.traineeId}`}
+                style={{
+                  display: "block",
+                  textDecoration: "none",
+                  color: "inherit",
+                  borderRadius: 10,
+                  padding: 12,
+                  background: w.level === "late" ? "var(--color-error-bg)" : "var(--color-warning-bg)",
+                  fontSize: 14,
+                }}
+              >
+                <b>{w.name}さん</b> {w.program}
+                <br />
+                <span style={{ color: w.level === "late" ? "var(--color-error)" : "var(--color-warning)" }}>{w.reason}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {board.rows.length > 0 && (
         <>
