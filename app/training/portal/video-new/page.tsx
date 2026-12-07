@@ -969,7 +969,7 @@ function VideoNewPageInner() {
                   )}
                   {!curriculumManager ? (
                     <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>
-                      カリキュラムへの追加は、研修責任者(管理者)が「カリキュラム」の画面で行います。テストができたら、研修責任者に知らせてください。
+                      カリキュラムへの追加は、カリキュラムを作れる人(管理者と、管理者が登録した部長・課長など)が「② カリキュラムを組む」の画面で行います。テストができたら、その人に知らせてください。
                     </p>
                   ) : (
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
