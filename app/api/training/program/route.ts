@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { handleAuthoring, resolveActor } from "@/lib/trainingAuthoring";
-import { getWatchlist, isManager, listCompanyEmployees, listPrograms, listTraineesFor } from "@/lib/trainingProgram";
+import { getWatchlist, isAdminActor, isManager, listCompanyEmployees, listPrograms, listTraineesFor } from "@/lib/trainingProgram";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,8 @@ export async function GET(req: NextRequest) {
     return {
       name: actor.name,
       manager,
+      // 管理画面の管理者(カリキュラムを作れる人を登録できる)
+      admin: await isAdminActor(actor),
       programs: await listPrograms(),
       watchlist: manager ? await getWatchlist(actor) : [],
       trainees: await listTraineesFor(actor, manager),

@@ -25,7 +25,7 @@ import {
  * テーブル名は training_programs のまま(画面での呼び名は「カリキュラム」)。
  *
  * 権限:
- * - 研修責任者(管理画面の管理者として登録されている人): 研修一覧・カリキュラム・受講者の登録と、全員のチェック
+ * - 研修責任者(管理画面の管理者と、管理者が「カリキュラムを作れる人」に登録した社員): 研修一覧・カリキュラム・受講者の登録と、全員のチェック
  * - 指導者: 受講者の「主に見る指導者」なら、その人の全部の研修をチェックできる。
  *           研修ごとの「担当」なら、その研修だけチェックできる
  * - 受講者本人: 本人用ページ(token)で、今日やること・チェック結果を見て、振り返りを書く
@@ -53,7 +53,8 @@ function fail(message: string, error: { message: string } | null): never {
 
 // ---------------------------------------------------------------- 権限
 
-export async function isManager(actor: Actor): Promise<boolean> {
+/** 管理画面の管理者か(カリキュラムを作れる人の登録・解除ができる) */
+export async function isAdminActor(actor: Actor): Promise<boolean> {
   if (actor.kind === "admin") return true;
   if (!actor.email) return false;
   const supabase = getSupabaseServerClient();
@@ -65,10 +66,69 @@ export async function isManager(actor: Actor): Promise<boolean> {
   return (data ?? []).length > 0;
 }
 
+/** 管理者が「カリキュラムを作れる人」に登録した社員か */
+async function isCurriculumEditor(actor: Actor): Promise<boolean> {
+  if (actor.kind !== "author") return false;
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("training_curriculum_editors")
+    .select("employee_id")
+    .eq("employee_id", actor.employeeId)
+    .maybeSingle();
+  return !error && !!data;
+}
+
+/**
+ * 研修責任者(カリキュラムの組み立て・招待・進み具合・研修一覧を使える人)か。
+ * 管理画面の管理者と、管理者が「カリキュラムを作れる人」に登録した社員(部長・課長など)。
+ */
+export async function isManager(actor: Actor): Promise<boolean> {
+  return (await isAdminActor(actor)) || (await isCurriculumEditor(actor));
+}
+
 export async function requireManager(actor: Actor): Promise<void> {
   if (!(await isManager(actor))) {
-    throw new ProgramError("この操作は研修責任者(管理画面の管理者)のみ行えます。", 403);
+    throw new ProgramError(
+      "この操作は、カリキュラムを作れる人だけができます。管理者に「カリキュラムを作れる人」への登録を頼んでください。",
+      403
+    );
   }
+}
+
+// ---------------------------------------------------------------- カリキュラムを作れる人
+
+export async function listCurriculumEditors() {
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("training_curriculum_editors")
+    .select("employee_id, added_by, created_at")
+    .order("created_at", { ascending: true });
+  if (error) fail("カリキュラムを作れる人の取得に失敗しました", error);
+  const names = await employeeNames((data ?? []).map((d) => d.employee_id as string));
+  return (data ?? []).map((d) => ({
+    employeeId: d.employee_id as string,
+    name: names[d.employee_id as string] ?? "(削除された社員)",
+    addedBy: d.added_by as string | null,
+    createdAt: d.created_at as string,
+  }));
+}
+
+export async function addCurriculumEditors(employeeIds: string[], addedBy: string): Promise<void> {
+  const ids = Array.from(new Set(employeeIds.map(cleanUuid).filter(Boolean))) as string[];
+  if (!ids.length) throw new ProgramError("社員を選んでください。", 400);
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase
+    .from("training_curriculum_editors")
+    .upsert(ids.map((id) => ({ employee_id: id, added_by: addedBy })), { onConflict: "employee_id", ignoreDuplicates: true });
+  if (error) fail("登録に失敗しました", error);
+}
+
+export async function removeCurriculumEditor(employeeId: string): Promise<void> {
+  const id = cleanUuid(employeeId);
+  if (!id) throw new ProgramError("社員を指定してください。", 400);
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("training_curriculum_editors").delete().eq("employee_id", id);
+  if (error) fail("解除に失敗しました", error);
 }
 
 function actorEmployeeId(actor: Actor): string | null {
