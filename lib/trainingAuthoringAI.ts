@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { JSON_FIELDS_NOTE, writingRules, type WritingStyle } from "@/lib/writing-rules";
 
 const MODEL = "claude-opus-5-5";
 const CHOICE_LETTERS = ["A", "B", "C", "D"] as const;
@@ -46,6 +47,8 @@ async function callJson<T>(params: {
   schema: Record<string, unknown>;
   effort: "low" | "medium" | "high";
   maxTokens: number;
+  /** 文章ルール(docs/文章ルール.md 第15条)の文体。研修の文は internal、資料の要点は report、話し手の言葉を整えるときは personal */
+  style: WritingStyle;
 }): Promise<T> {
   const client = getClient();
   const stream = client.beta.messages.stream({
@@ -53,7 +56,8 @@ async function callJson<T>(params: {
     max_tokens: params.maxTokens,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    system: params.system,
+    // 文章ルール(2026-12-07 田中さん)を既存の指示の後ろに足す
+    system: `${params.system}${writingRules(params.style)}\n${JSON_FIELDS_NOTE}`,
     output_config: {
       effort: params.effort,
       format: { type: "json_schema", schema: params.schema },
@@ -182,6 +186,7 @@ export async function extractSourceNotes(params: {
       required: ["notes"],
       additionalProperties: false,
     },
+    style: "report",
     effort: "medium",
     maxTokens: 32000,
   });
@@ -227,6 +232,7 @@ export async function proposeOutline(params: {
       required: ["points"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "high",
     maxTokens: 16000,
   });
@@ -282,6 +288,7 @@ ${others}
       required: ["questions"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "high",
     maxTokens: 24000,
   });
@@ -361,6 +368,7 @@ ${
       required: ["revisions", "lesson"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "high",
     maxTokens: 24000,
   });
@@ -408,6 +416,7 @@ lesson: ${lessonDescription}`,
       required: ["lesson"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "medium",
     maxTokens: 4000,
   });
@@ -488,6 +497,7 @@ ${params.sourceNotes}
       required: ["title", "description", "targetAudience", "thumbnail"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "medium",
     maxTokens: 8000,
   });
@@ -557,6 +567,7 @@ ${params.transcript.trim() || "(なし。スライドの内容だけで原稿を
       required: ["title", "slides"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "medium",
     maxTokens: 32000,
   });
@@ -606,6 +617,7 @@ ${params.raw.trim()}
       required: ["text", "notes"],
       additionalProperties: false,
     },
+    style: "personal",
     effort: "medium",
     maxTokens: 32000,
   });
@@ -663,6 +675,7 @@ ${params.transcript.trim()}
       required: ["title", "slides"],
       additionalProperties: false,
     },
+    style: "internal",
     effort: "medium",
     maxTokens: 32000,
   });
