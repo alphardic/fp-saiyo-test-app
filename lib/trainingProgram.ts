@@ -97,38 +97,146 @@ export async function requireManager(actor: Actor): Promise<void> {
 
 // ---------------------------------------------------------------- カリキュラムを作れる人
 
+export type EditorRole = "lead" | "member";
+
+/**
+ * 「作れる人の設定」での立場。
+ * admin: 管理者(まとめ役もメンバーも指定・解除できる) / lead: まとめ役(メンバーを指定し、自分が指定した人を外せる)
+ * member: メンバー(カリキュラムの作業だけ) / null: どれでもない
+ */
+export async function getEditorStanding(actor: Actor): Promise<"admin" | EditorRole | null> {
+  if (await isAdminActor(actor)) return "admin";
+  if (actor.kind !== "author") return null;
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("training_curriculum_editors")
+    .select("role")
+    .eq("employee_id", actor.employeeId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data.role === "member" ? "member" : "lead";
+}
+
+/** 「作れる人の設定」画面を使える人(管理者とまとめ役)だけを通す */
+export async function requireEditorManager(actor: Actor): Promise<"admin" | "lead"> {
+  const standing = await getEditorStanding(actor);
+  if (standing !== "admin" && standing !== "lead") {
+    throw new ProgramError("この画面は、管理者と「まとめ役」だけが使えます。", 403);
+  }
+  return standing;
+}
+
 export async function listCurriculumEditors() {
   const supabase = getSupabaseServerClient();
   const { data, error } = await supabase
     .from("training_curriculum_editors")
-    .select("employee_id, added_by, created_at")
+    .select("employee_id, role, added_by, added_by_employee_id, created_at")
     .order("created_at", { ascending: true });
   if (error) fail("カリキュラムを作れる人の取得に失敗しました", error);
   const names = await employeeNames((data ?? []).map((d) => d.employee_id as string));
   return (data ?? []).map((d) => ({
     employeeId: d.employee_id as string,
     name: names[d.employee_id as string] ?? "(削除された社員)",
+    role: (d.role === "member" ? "member" : "lead") as EditorRole,
     addedBy: d.added_by as string | null,
+    addedByEmployeeId: (d.added_by_employee_id as string | null) ?? null,
     createdAt: d.created_at as string,
   }));
 }
 
-export async function addCurriculumEditors(employeeIds: string[], addedBy: string): Promise<void> {
+export async function listCurriculumEditorLog(limit = 50) {
+  const supabase = getSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("training_curriculum_editor_log")
+    .select("action, role, target_name, actor_name, created_at")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) fail("記録の取得に失敗しました", error);
+  return (data ?? []).map((d) => ({
+    action: d.action as "add" | "remove",
+    role: d.role as EditorRole,
+    targetName: d.target_name as string,
+    actorName: d.actor_name as string,
+    createdAt: d.created_at as string,
+  }));
+}
+
+async function logEditorChange(
+  actor: Actor,
+  action: "add" | "remove",
+  role: EditorRole,
+  targets: { id: string; name: string }[]
+): Promise<void> {
+  if (!targets.length) return;
+  const supabase = getSupabaseServerClient();
+  const { error } = await supabase.from("training_curriculum_editor_log").insert(
+    targets.map((t) => ({
+      action,
+      role,
+      target_employee_id: t.id,
+      target_name: t.name,
+      actor_name: actor.name,
+      actor_employee_id: actorEmployeeId(actor),
+    }))
+  );
+  if (error) fail("記録の保存に失敗しました", error);
+}
+
+/**
+ * カリキュラムを作れる人に追加する。
+ * 管理者は「まとめ役」「メンバー」のどちらでも、まとめ役は「メンバー」だけを追加できる。
+ * すでに登録されている人は変えない(まとめ役がメンバーに下がることはない)。
+ */
+export async function addCurriculumEditors(actor: Actor, employeeIds: string[], role: EditorRole): Promise<void> {
+  const standing = await requireEditorManager(actor);
+  if (standing !== "admin" && role !== "member") {
+    throw new ProgramError("まとめ役を指定できるのは管理者だけです。", 403);
+  }
   const ids = Array.from(new Set(employeeIds.map(cleanUuid).filter(Boolean))) as string[];
   if (!ids.length) throw new ProgramError("社員を選んでください。", 400);
   const supabase = getSupabaseServerClient();
-  const { error } = await supabase
+  const { data: existing, error: exErr } = await supabase
     .from("training_curriculum_editors")
-    .upsert(ids.map((id) => ({ employee_id: id, added_by: addedBy })), { onConflict: "employee_id", ignoreDuplicates: true });
+    .select("employee_id")
+    .in("employee_id", ids);
+  if (exErr) fail("登録に失敗しました", exErr);
+  const already = new Set((existing ?? []).map((e) => e.employee_id as string));
+  const fresh = ids.filter((id) => !already.has(id));
+  if (!fresh.length) throw new ProgramError("その人はすでに登録されています。", 400);
+  const names = await employeeNames(fresh);
+  const valid = fresh.filter((id) => names[id]);
+  if (!valid.length) throw new ProgramError("社員が見つかりません。", 404);
+  const { error } = await supabase.from("training_curriculum_editors").insert(
+    valid.map((id) => ({ employee_id: id, role, added_by: actor.name, added_by_employee_id: actorEmployeeId(actor) }))
+  );
   if (error) fail("登録に失敗しました", error);
+  await logEditorChange(actor, "add", role, valid.map((id) => ({ id, name: names[id] })));
 }
 
-export async function removeCurriculumEditor(employeeId: string): Promise<void> {
+/** 外す。管理者は誰でも、まとめ役は自分が指定したメンバーだけ外せる */
+export async function removeCurriculumEditor(actor: Actor, employeeId: string): Promise<void> {
+  const standing = await requireEditorManager(actor);
   const id = cleanUuid(employeeId);
   if (!id) throw new ProgramError("社員を指定してください。", 400);
   const supabase = getSupabaseServerClient();
+  const { data: row, error: rowErr } = await supabase
+    .from("training_curriculum_editors")
+    .select("employee_id, role, added_by_employee_id")
+    .eq("employee_id", id)
+    .maybeSingle();
+  if (rowErr) fail("解除に失敗しました", rowErr);
+  if (!row) throw new ProgramError("その人は登録されていません。", 404);
+  const role: EditorRole = row.role === "member" ? "member" : "lead";
+  if (standing !== "admin") {
+    const me = actorEmployeeId(actor);
+    if (role !== "member" || !me || row.added_by_employee_id !== me) {
+      throw new ProgramError("外せるのは、自分が指定したメンバーだけです。", 403);
+    }
+  }
   const { error } = await supabase.from("training_curriculum_editors").delete().eq("employee_id", id);
   if (error) fail("解除に失敗しました", error);
+  const names = await employeeNames([id]);
+  await logEditorChange(actor, "remove", role, [{ id, name: names[id] ?? "(削除された社員)" }]);
 }
 
 function actorEmployeeId(actor: Actor): string | null {

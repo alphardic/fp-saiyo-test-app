@@ -1,10 +1,25 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { portalApi } from "@/lib/trainingPortalClient";
+
 /**
  * カリキュラム管理の画面の上に出すタブ。作業の順番(① 研修を作る → ② カリキュラムを組む → ③ 招待する → ④ 進み具合)で並べる。
  * 研修責任者だけが使うタブは manager のときだけ出す。
+ * 「作れる人の設定」は管理者とまとめ役だけに出す。
  */
 export default function CurriculumNav({ active, manager }: { active: string; manager: boolean }) {
+  const [canManageEditors, setCanManageEditors] = useState(active === "editors");
+  useEffect(() => {
+    if (!manager) return;
+    let cancelled = false;
+    portalApi<{ canManage: boolean }>("/api/training/program/editors?check=1")
+      .then((d) => !cancelled && setCanManageEditors(!!d?.canManage))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [manager]);
   const steps = [
     { key: "create", label: "研修を作る", href: "/training/portal/create" },
     ...(manager
@@ -18,6 +33,7 @@ export default function CurriculumNav({ active, manager }: { active: string; man
   const extras = [
     { key: "today", label: "今日のチェック", href: "/training/portal/program/today" },
     ...(manager ? [{ key: "items", label: "研修一覧", href: "/training/portal/program/items" }] : []),
+    ...(canManageEditors ? [{ key: "editors", label: "作れる人の設定", href: "/training/portal/program/editors" }] : []),
   ];
   return (
     <nav className="cur-nav" aria-label="カリキュラム管理">
