@@ -1,4 +1,10 @@
 import { formatMbti, applyMbtiNicknamesToText } from "./mbti";
+import { JSON_FIELDS_NOTE, writingRules } from "./writing-rules";
+
+// 文章ルール(2026-12-07 田中さん。docs/文章ルール.md)。採点理由・総評・レポートは採用担当・上司が読む報告なので report の文体。
+// JSON で返す箇所は、形の指示を守ったまま中の文にだけ使う。
+const REPORT_RULES = writingRules("report").trim();
+const REPORT_RULES_JSON = `${REPORT_RULES}\n${JSON_FIELDS_NOTE}`;
 
 const CLAUDE_MODEL = "claude-sonnet-5";
 
@@ -80,6 +86,7 @@ ${params.candidateAnswer || "(未回答)"}
     body: JSON.stringify({
       model: CLAUDE_MODEL,
       max_tokens: 400,
+      system: REPORT_RULES_JSON,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -145,6 +152,7 @@ ${scoresText}
     body: JSON.stringify({
       model: CLAUDE_MODEL,
       max_tokens: 500,
+      system: REPORT_RULES,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -205,6 +213,7 @@ ${table}
     body: JSON.stringify({
       model: CLAUDE_MODEL,
       max_tokens: 500,
+      system: REPORT_RULES,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -352,6 +361,7 @@ ${strengthsLine ? "ストレングスファインダーの上位資質が登録�
     body: JSON.stringify({
       model: CLAUDE_MODEL,
       max_tokens: 3000,
+      system: REPORT_RULES_JSON,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -509,6 +519,7 @@ MBTIタイプに言及する際は、必ず「ENTJ(指揮官)」のようにア�
     body: JSON.stringify({
       model: CLAUDE_MODEL,
       max_tokens: 2000,
+      system: REPORT_RULES_JSON,
       messages: [{ role: "user", content: prompt }],
     }),
   });

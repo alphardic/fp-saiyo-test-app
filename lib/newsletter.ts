@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { sendNewsletterEmail, sendToNewsletterReviewer } from "@/lib/notify";
+import { JSON_FIELDS_NOTE, writingRules, type WritingStyle } from "@/lib/writing-rules";
 
 /**
  * 社内テストのお知らせメール(月1回、毎月1日に全社員へ配信)。
@@ -378,7 +379,8 @@ const WRITING_RULES = `メールの書き方:
 - 本文は700字程度まで。短い文で書く。見出しは【】で囲む。Markdown記号(#、*、表)は使わない。
 - 過去に送ったメールと同じ話の繰り返しは避ける。
 - 最後は次の2行で終える:
-${FOOTER}`;
+${FOOTER}
+- この「メールの書き方」(語り口・構成・字数・最後の2行)はこのメールの決まりとして守り、中身の書き方は最後に付ける文章ルールに従う。季節のひとこと・ねぎらいも、配信月と利用データから言えることだけで書き、作り話や決まり文句にしない。`;
 
 // ---------------------------------------------------------------------------
 // エージェント
@@ -389,6 +391,8 @@ async function runAgent<T>(params: {
   prompt: string;
   schema: Record<string, unknown>;
   effort: "low" | "medium" | "high";
+  /** 文章ルール(docs/文章ルール.md 第15条)の文体。分析は report、使い方の案は internal、メールは chat */
+  style: WritingStyle;
 }): Promise<T> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new NewsletterError("ANTHROPIC_API_KEY が設定されていません。");
@@ -399,7 +403,8 @@ async function runAgent<T>(params: {
     max_tokens: 8000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    system: params.system,
+    // 文章ルール(2026-12-07 田中さん)を既存の指示の後ろに足す
+    system: `${params.system}${writingRules(params.style)}\n${JSON_FIELDS_NOTE}`,
     output_config: { effort: params.effort, format: { type: "json_schema", schema: params.schema } },
     messages: [{ role: "user", content: params.prompt }],
   });
@@ -446,6 +451,7 @@ const reviewSchema = {
 /** エージェント1: 分析担当 */
 async function analyze(data: UsageData): Promise<string> {
   const result = await runAgent<{ analysis: string }>({
+    style: "report",
     effort: "medium",
     system: `${COMPANY}
 あなたは社内テストの利用状況を読み解く「分析担当」です。
@@ -468,6 +474,7 @@ async function analyze(data: UsageData): Promise<string> {
 /** エージェント2: 発想担当 */
 async function ideate(data: UsageData, analysis: string): Promise<NewsletterMeta["agents"]["ideas"]> {
   const result = await runAgent<{ ideas: NewsletterMeta["agents"]["ideas"] }>({
+    style: "internal",
     effort: "medium",
     system: `${COMPANY}
 あなたは「使い方を考える担当」です。分析担当のメモと、社内テストの仕組みでできることをもとに、社員が「やってみたい」と思える具体的な使い方を考えます。
@@ -515,6 +522,7 @@ async function write(
   pastRedlines: string[]
 ): Promise<{ subject: string; body: string }> {
   const result = await runAgent<{ subject: string; body: string }>({
+    style: "chat",
     effort: "medium",
     system: `${COMPANY}
 あなたは「文章担当」です。使い方を考える担当の案から、今月いちばん響きそうなものを1〜2個選び、社員が「ちょっと試してみようかな」と思える、楽しい月1回のお知らせメールに書きます。
@@ -542,6 +550,7 @@ async function polish(
   pastRedlines: string[]
 ): Promise<{ subject: string; body: string; note: string }> {
   const result = await runAgent<{ subject: string; body: string; note: string }>({
+    style: "chat",
     effort: "medium",
     system: `${COMPANY}
 あなたは「仕上げ担当」です。文章担当の下書きを、次の観点で確認して仕上げます。
@@ -574,6 +583,7 @@ async function applyRedline(
   history: Redline[]
 ): Promise<{ subject: string; body: string; note: string }> {
   const result = await runAgent<{ subject: string; body: string; note: string }>({
+    style: "chat",
     effort: "medium",
     system: `${COMPANY}
 あなたは「仕上げ担当」です。田中さんから、お知らせメールの下書きに赤入れ(修正指示)が返ってきました。
