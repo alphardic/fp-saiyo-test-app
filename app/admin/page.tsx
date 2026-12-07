@@ -735,22 +735,6 @@ export default function AdminDashboardPage() {
             <h1>候補者管理</h1>
             <p>候補者の招待と受験状況を管理します。</p>
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <a href="/admin/employees" className="btn btn-outline btn-sm">
-              社員管理
-            </a>
-            <a href="/admin/training" className="btn btn-outline btn-sm">
-              分野別社内テスト
-            </a>
-            <a href="/admin/newsletter" className="btn btn-outline btn-sm">
-              お知らせメール
-            </a>
-            {myRole === "super_admin" && (
-              <a href="/admin/admins" className="btn btn-outline btn-sm">
-                管理者管理
-              </a>
-            )}
-          </div>
         </div>
       </div>
 

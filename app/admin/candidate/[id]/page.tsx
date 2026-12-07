@@ -276,7 +276,7 @@ export default function CombinedCandidateReportPage() {
             {error}
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            候補者一覧へ戻る
           </a>
         </div>
       </main>
@@ -286,7 +286,7 @@ export default function CombinedCandidateReportPage() {
     <main className="page page-wide">
       <div className="page-header">
         <a href="/admin" className="text-muted" style={{ fontSize: 13 }}>
-          ← ダッシュボードへ戻る
+          ← 候補者一覧へ戻る
         </a>
         <h1 style={{ marginTop: 8 }}>{candidateName} さんの総合レポート</h1>
         <p>{candidateEmail}</p>

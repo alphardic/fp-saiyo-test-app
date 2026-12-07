@@ -132,9 +132,6 @@ export default function EmployeeRolesPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/employees" className="text-muted" style={{ fontSize: 13 }}>
-          ← 社員一覧へ戻る
-        </a>
         <div
           style={{
             display: "flex",
@@ -145,7 +142,7 @@ export default function EmployeeRolesPage() {
           }}
         >
           <div>
-            <h1 style={{ marginTop: 8 }}>職種別 適性マップ</h1>
+            <h1>職種別 適性マップ</h1>
             <p>
               各社員の総合レポートで保存された「適性がある仕事」の★評価を職種ごとに集計し、
               誰がどの職種に向いているかを一覧できます。

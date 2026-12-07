@@ -136,7 +136,7 @@ export default function AdminsPage() {
             {error}
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            管理画面のトップへ戻る
           </a>
         </div>
       </main>
@@ -151,7 +151,7 @@ export default function AdminsPage() {
             この画面は最高権限者のみ利用できます。
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            管理画面のトップへ戻る
           </a>
         </div>
       </main>
@@ -161,10 +161,7 @@ export default function AdminsPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin" className="text-muted" style={{ fontSize: 13 }}>
-          ← ダッシュボードへ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>管理者管理</h1>
+        <h1>管理者の登録</h1>
         <p>管理者の招待・削除ができます(最高権限者のみ)。</p>
       </div>
 

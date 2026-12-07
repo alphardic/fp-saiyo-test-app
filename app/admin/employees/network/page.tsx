@@ -244,10 +244,7 @@ export default function EmployeeNetworkPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/employees" className="text-muted" style={{ fontSize: 13 }}>
-          ← 社員一覧へ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>相性の相関図</h1>
+        <h1>相性の相関図</h1>
         <p>
           MBTI・九星気学・六星占術の一般的な傾向に基づく、社員間の相性の参考値です。
           点数が高いほど相性が良い傾向があるという参考値で、断定的な診断ではありません。
