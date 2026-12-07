@@ -129,10 +129,7 @@ export default function OrgChartPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/employees" className="text-muted" style={{ fontSize: 13 }}>
-          ← 社員一覧へ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>組織図</h1>
+        <h1>組織図</h1>
         <p>社員一覧で登録した「役職」「上司」をもとに、報告ラインをツリー表示します。上司未設定の社員は最上位に表示されます。</p>
       </div>
 

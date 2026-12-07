@@ -418,7 +418,7 @@ function ComparePageInner() {
             {error ?? "データが見つかりません。"}
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            候補者一覧へ戻る
           </a>
         </div>
       </main>
@@ -428,7 +428,7 @@ function ComparePageInner() {
     <main className="page page-wide">
       <div className="page-header">
         <a href="/admin" className="text-muted" style={{ fontSize: 13 }}>
-          ← ダッシュボードへ戻る
+          ← 候補者一覧へ戻る
         </a>
         <h1 style={{ marginTop: 8 }}>候補者比較</h1>
         <p>{data.candidates.map((c) => c.name).join(" / ")}</p>

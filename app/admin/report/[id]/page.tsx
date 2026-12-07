@@ -120,7 +120,7 @@ export default function ReportPage() {
             {error ?? "データが見つかりません。"}
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            候補者一覧へ戻る
           </a>
         </div>
       </main>
@@ -132,7 +132,7 @@ export default function ReportPage() {
       <div className="page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 16 }}>
         <div>
           <a href="/admin" className="text-muted no-print" style={{ fontSize: 13 }}>
-            ← ダッシュボードへ戻る
+            ← 候補者一覧へ戻る
           </a>
           <h1 style={{ marginTop: 8 }}>{data.candidateName} 様のレポート</h1>
           <p style={{ marginBottom: 0 }}>

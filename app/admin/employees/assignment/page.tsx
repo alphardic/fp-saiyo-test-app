@@ -352,10 +352,7 @@ export default function AssignmentPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/employees" className="text-muted" style={{ fontSize: 13 }}>
-          ← 社員一覧へ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>配属シミュレーション</h1>
+        <h1>配属シミュレーション</h1>
         <p>
           チームを登録し、リーダー・メンバーをドラッグ&ドロップで配属しましょう。メンバーが揃ったら「AIでチーム分析」で、相性・強み・目標達成へのアドバイスを生成できます。
         </p>

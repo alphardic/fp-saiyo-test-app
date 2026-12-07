@@ -118,14 +118,12 @@ export default function LogicTestAdminPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <h1>ロジカルシンキング適性テスト 管理</h1>
-        <p>
-          <Link href="/admin">← 通常の管理画面に戻る</Link>
-        </p>
+        <h1>ロジカルテストだけ送る</h1>
+        <p>ロジカルシンキング適性テストだけを受けてもらう人を登録し、招待リンクを発行します。</p>
       </div>
 
       <div className="alert alert-info">
-        通常は通常の管理画面(候補者登録)から両方のテストのリンクが同時に発行されます。
+        通常は「候補者一覧」の候補者登録から両方のテストのリンクが同時に発行されます。
         このページは、ロジカルテストのみを単独で受けてもらいたい場合や、既存候補者一覧の確認用です。
       </div>
 

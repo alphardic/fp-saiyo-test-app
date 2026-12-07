@@ -242,7 +242,7 @@ export default function NewsletterAdminPage() {
             {loadError}
           </div>
           <a href="/admin" className="btn btn-outline">
-            ダッシュボードへ戻る
+            管理画面のトップへ戻る
           </a>
         </div>
       </main>
@@ -252,10 +252,7 @@ export default function NewsletterAdminPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin" className="text-muted" style={{ fontSize: 13 }}>
-          ← ダッシュボードへ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>社内テストのお知らせメール</h1>
+        <h1>社内テストのお知らせメール</h1>
         <p>
           毎月25日に、4人のAI(分析・発想・文章・仕上げ)が翌月号の下書きを作り、tanaka@alpha-fp.com に赤入れのお願いを送ります。
           赤入れを書くとAIが直します。「承認」を押した号だけが、翌月1日の朝9時に「アルファグループの知識を高めるAIくん」から
