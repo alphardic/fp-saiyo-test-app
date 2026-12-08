@@ -865,9 +865,6 @@ table.table tbody tr:hover {
 .adm-subitem.active { background: var(--color-navy); color: #fff; font-weight: 700; }
 .adm-ext { font-size: 11px; margin-left: 4px; opacity: 0.7; }
 .adm-mbar, .adm-drawer { display: none; }
-.adm-back { background: #fff; border-bottom: 1px solid #dfe5ee; }
-.adm-back .adm-inner { padding-top: 8px; padding-bottom: 8px; }
-.adm-back a { color: var(--color-navy); font-size: 14px; font-weight: 600; }
 
 @media (max-width: 640px) {
   .adm-tabs, .adm-sub { display: none; }
@@ -880,3 +877,15 @@ table.table tbody tr:hover {
   .adm-ditem.active { background: #fbf5e6; border-left: 4px solid #b8923a; font-weight: 700; }
   .adm-inner { padding: 0 16px; }
 }
+
+/* ---------- 作れる人の設定(/training/portal/program/editors) ---------- */
+.ed-list { list-style: none; margin: 0; padding: 0; }
+.ed-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--color-border); }
+.ed-row:last-child { border-bottom: 0; }
+.ed-by { font-size: 12px; margin-left: 8px; }
+.ed-cands { display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: 8px; margin-top: 6px; max-width: 360px; }
+.ed-cands button { text-align: left; background: none; border: 0; border-bottom: 1px solid var(--color-border); padding: 12px; font: inherit; cursor: pointer; min-height: 44px; }
+.ed-cands button:last-child { border-bottom: 0; }
+.ed-log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.ed-log li { padding: 6px 0; border-bottom: 1px solid var(--color-border); }
+.ed-when { color: var(--color-muted, #5b6b80); margin-right: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }

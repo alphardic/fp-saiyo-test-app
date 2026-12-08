@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import CurriculumNav from "@/components/CurriculumNav";
-import CurriculumEditorsPanel from "@/components/CurriculumEditorsPanel";
 import { PORTAL_HOME_PATH, PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { KIND_GROUPS } from "@/lib/trainingProgramShared";
 import { TrainingIcon, type TrainingIconKind } from "@/components/TrainingIcons";
@@ -206,7 +205,6 @@ export default function CurriculumListPage() {
       <p className="text-muted" style={{ fontSize: 13, marginTop: 16 }}>
         カードの ①〜④ を順番に進めます。遅れている人や振り返りが止まっている人は「④ 進み具合を確認する」に出ます。
       </p>
-      {data.admin && <CurriculumEditorsPanel />}
     </main>
   );
 }

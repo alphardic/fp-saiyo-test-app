@@ -53,6 +53,7 @@ export const ADMIN_MENU: Group[] = [
       { label: "作問ルール", href: "/admin/training/rules", match: exact("/admin/training/rules") },
       { label: "お知らせメール", href: "/admin/newsletter", match: exact("/admin/newsletter") },
       { label: "カリキュラム(研修)", href: "/training/portal/program", match: () => false, newTab: true },
+      { label: "カリキュラムを作れる人", href: "/training/portal/program/editors", match: () => false, newTab: true },
     ],
   },
   {

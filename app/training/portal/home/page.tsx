@@ -116,11 +116,6 @@ export default function TrainingPortalHomePage() {
     if (!updateError) setNewPassword("");
   }
 
-  async function logout() {
-    await supabaseBrowser.auth.signOut();
-    router.replace(PORTAL_LOGIN_PATH);
-  }
-
   if (loading) {
     return (
       <main className="page">
@@ -143,9 +138,6 @@ export default function TrainingPortalHomePage() {
         <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
           <button className="btn btn-outline btn-sm" onClick={() => setShowPassword((v) => !v)}>
             パスワード変更
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={logout}>
-            ログアウト
           </button>
         </div>
       </div>
