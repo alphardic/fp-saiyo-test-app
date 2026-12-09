@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import HeaderBrand from "@/components/HeaderBrand";
 
 /**
  * 管理画面の共通メニュー(どの管理画面でも同じ場所に出す)。
@@ -71,6 +72,7 @@ export default function AdminNav() {
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState<string | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
+  const [email, setEmail] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +84,10 @@ export default function AdminNav() {
       const res = await fetch("/api/admin/me", { headers: { Authorization: "Bearer " + token } }).catch(() => null);
       if (!res || !res.ok || cancelled) return;
       const body = await res.json().catch(() => ({}));
-      if (!cancelled) setRole(body.role ?? null);
+      if (!cancelled) {
+        setRole(body.role ?? null);
+        setEmail(body.email ?? null);
+      }
     })();
     return () => {
       cancelled = true;
@@ -106,68 +111,63 @@ export default function AdminNav() {
     window.location.href = "/admin/login";
   }
 
+  const isActive = (i: Item) => i.match(pathname);
   const link = (i: Item, className: string) => (
     <a
       key={i.href}
       href={i.href}
-      className={className + (i.match(pathname) ? " active" : "")}
-      aria-current={i.match(pathname) ? "page" : undefined}
+      className={className + (isActive(i) ? " active" : "")}
+      aria-current={isActive(i) ? "page" : undefined}
       {...(i.newTab ? { target: "_blank", rel: "noreferrer" } : {})}
     >
       {i.label}
-      {i.newTab && <span className="adm-ext">別タブ</span>}
+      {i.newTab && <span className="hdr-ext">別タブ</span>}
     </a>
   );
+  const current = activeGroup.items.find(isActive);
 
   return (
-    <nav className="adm-nav no-print" aria-label="管理画面のメニュー">
-      {/* PC: 2段のタブ */}
-      <div className="adm-tabs">
-        <div className="adm-inner">
+    <header className="hdr no-print">
+      <div className="hdr-inner">
+        <HeaderBrand href="/admin" />
+        <nav className="hdr-tabs" aria-label="管理画面のメニュー">
           {groups.map((g) => (
             <a
               key={g.key}
               href={g.items[0]?.href ?? "/admin"}
-              className={"adm-tab" + (g.key === activeGroup.key ? " active" : "")}
+              className={"hdr-tab" + (g.key === activeGroup.key ? " active" : "")}
             >
               {g.label}
             </a>
           ))}
-          {loggedIn && (
-            <button type="button" className="adm-logout" onClick={logout}>
-              ログアウト
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="adm-sub">
-        <div className="adm-inner">
-          {activeGroup.items.map((i) => link(i, "adm-subitem"))}
-          {activeGroup.key === "settings" && loggedIn && (
-            <button type="button" className="adm-subitem" onClick={logout}>
-              ログアウト
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* スマホ: メニューボタン */}
-      <div className="adm-mbar">
-        <span className="adm-mcurrent">
-          {activeGroup.label} › {activeGroup.items.find((i) => i.match(pathname))?.label ?? activeGroup.items[0]?.label}
+        </nav>
+        <span className="hdr-where">
+          {activeGroup.label}
+          {current ? " › " + current.label : ""}
         </span>
-        <button type="button" className="adm-mbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {loggedIn && (
+          <div className="hdr-right">
+            {email && <span className="hdr-who">{email}</span>}
+            <button type="button" className="btn btn-outline btn-sm" onClick={logout}>
+              ログアウト
+            </button>
+          </div>
+        )}
+        <button type="button" className="hdr-mbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? "✕ 閉じる" : "☰ メニュー"}
         </button>
       </div>
+      <div className="hdr-sub">
+        <div className="hdr-inner">{activeGroup.items.map((i) => link(i, "hdr-subitem"))}</div>
+      </div>
       {open && (
-        <div className="adm-drawer">
+        <div className="hdr-drawer">
           {groups.map((g) => (
             <div key={g.key}>
-              <div className="adm-dgroup">{g.label}</div>
-              {g.items.map((i) => link(i, "adm-ditem"))}
+              <div className="hdr-dgroup">{g.label}</div>
+              {g.items.map((i) => link(i, "hdr-ditem"))}
               {g.key === "settings" && loggedIn && (
-                <button type="button" className="adm-ditem" onClick={logout}>
+                <button type="button" className="hdr-ditem" onClick={logout}>
                   ログアウト
                 </button>
               )}
@@ -175,6 +175,6 @@ export default function AdminNav() {
           ))}
         </div>
       )}
-    </nav>
+    </header>
   );
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { portalHeaders, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
+import { EditSheet } from "@/components/AdminFormKit";
 
 type CourseStatus = "draft" | "pending" | "rejected" | "active" | "archived";
 
@@ -29,6 +30,14 @@ interface ReviewRequest {
   requestedAt: string;
 }
 
+const STATUS_PILL: Record<CourseStatus, string> = {
+  draft: "pill-none",
+  pending: "pill-wait",
+  rejected: "pill-off",
+  active: "pill-ok",
+  archived: "pill-off",
+};
+
 const STATUS_LABEL: Record<CourseStatus, string> = {
   draft: "作成中",
   pending: "承認待ち",
@@ -52,6 +61,7 @@ export default function TrainingPortalHomePage() {
   const [description, setDescription] = useState("");
   const [targetAudience, setTargetAudience] = useState("");
   const [creating, setCreating] = useState(false);
+  const [showNew, setShowNew] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
   const [newPassword, setNewPassword] = useState("");
@@ -127,15 +137,15 @@ export default function TrainingPortalHomePage() {
   const pendingReviews = reviewRequests.filter((r) => r.status === "requested");
 
   return (
-    <main className="page">
-      <div className="page-header" style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+    <main className="page page-wide">
+      <div className="page-head">
         <div>
-          <h1>社内テスト 社員用ページ</h1>
+          <h1>社員用ページ</h1>
           <p>
             {me?.name}さん({me?.email})
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+        <div className="page-actions">
           <button className="btn btn-outline btn-sm" onClick={() => setShowPassword((v) => !v)}>
             パスワード変更
           </button>
@@ -145,8 +155,9 @@ export default function TrainingPortalHomePage() {
       {showPassword && (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="field" style={{ maxWidth: 320 }}>
-            <label>新しいパスワード(8文字以上)</label>
+            <label htmlFor="new-password">新しいパスワード(8文字以上)</label>
             <input
+              id="new-password"
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -160,173 +171,143 @@ export default function TrainingPortalHomePage() {
         </div>
       )}
 
-      {error && (
+      {error && !showNew && (
         <div className="alert alert-error" style={{ marginBottom: 16 }}>
           {error}
         </div>
       )}
 
-      {reviewRequests.length > 0 && (
-        <div className="section">
-          <div className="section-title">
-            <span className="dot" />
-            <h2>確認を頼まれたテスト{pendingReviews.length > 0 ? `(未確認 ${pendingReviews.length}件)` : ""}</h2>
+      <div className="home-grid">
+        <div>
+          <p className="home-sec">研修を作る</p>
+          <div className="tiles">
+            <a className="tile tile-main" href="/training/portal/create">
+              <span className="tile-ic" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+              </span>
+              <b>研修を作る</b>
+              <span>手元の材料に合わせて作り方を選ぶ</span>
+            </a>
+            <a className="tile" href="/training/portal/video-new">
+              <span className="tile-ic" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3" /></svg>
+              </span>
+              <b>動画をアップして作る</b>
+              <span>撮った研修動画から、テストまで作る</span>
+            </a>
+            <a className="tile" href="/training/portal/slide-video">
+              <span className="tile-ic" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
+              </span>
+              <b>スライド・文字起こしから作る</b>
+              <span>PDF と Zoom などの文字起こしから動画を作る</span>
+            </a>
           </div>
-          <div className="card" style={{ padding: 0 }}>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>テスト名</th>
-                    <th>作成者</th>
-                    <th>確認</th>
-                    <th>依頼日</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reviewRequests.map((r) => (
-                    <tr key={r.courseId}>
-                      <td style={{ fontWeight: 500 }}>{r.name}</td>
-                      <td>{r.authorName ?? "-"}</td>
-                      <td>{r.status === "done" ? "確認済み" : <strong>未確認</strong>}</td>
-                      <td className="text-muted">{new Date(r.requestedAt).toLocaleDateString("ja-JP")}</td>
-                      <td style={{ textAlign: "right" }}>
-                        <a href={`/training/portal/course/${r.courseId}?step=questions`} className="btn btn-outline btn-sm">
-                          確認する
-                        </a>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+          <p className="home-sec">カリキュラム</p>
+          <div className="tiles tiles-2">
+            <a className="tile" href="/training/portal/program">
+              <span className="tile-ic" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 9h18M8 2v4M16 2v4" /></svg>
+              </span>
+              <b>カリキュラムを開く</b>
+              <span>研修を日ごとに並べ、人に割り当てる。全員の進み具合も見られる</span>
+            </a>
+            <a className="tile" href="/training/portal/program/today">
+              <span className="tile-ic" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+              </span>
+              <b>今日のチェック(指導者)</b>
+              <span>受け持っている人の、今日の研修を確かめる</span>
+            </a>
+          </div>
+        </div>
+
+        <div>
+          {reviewRequests.length > 0 && (
+            <div className="list-card home-list" style={{ marginBottom: 16 }}>
+              <div className="home-list-head">
+                <h2>確認を頼まれたテスト</h2>
+                {pendingReviews.length > 0 && <span className="pill pill-wait">未確認 {pendingReviews.length}</span>}
+              </div>
+              {reviewRequests.map((r) => (
+                <div className="home-row" key={r.courseId}>
+                  <div>
+                    <b>{r.name}</b>
+                    <small>
+                      {r.authorName ?? "-"} ・ {new Date(r.requestedAt).toLocaleDateString("ja-JP")}
+                    </small>
+                  </div>
+                  {r.status === "done" ? (
+                    <span className="pill pill-ok">確認済み</span>
+                  ) : (
+                    <a href={`/training/portal/course/${r.courseId}?step=questions`} className="btn btn-primary btn-sm">
+                      確認する
+                    </a>
+                  )}
+                </div>
+              ))}
             </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>作成したテスト</h2>
-        </div>
-        {courses.length === 0 ? (
-          <div className="card">
-            <p className="text-muted" style={{ marginBottom: 0 }}>
-              まだありません。下から新しいテストを作成してください。
-            </p>
-          </div>
-        ) : (
-          <div className="card" style={{ padding: 0 }}>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>テスト名</th>
-                    <th>状態</th>
-                    <th>確認</th>
-                    <th>受験者</th>
-                    <th>作成日</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {courses.map((c) => (
-                    <tr key={c.id}>
-                      <td style={{ fontWeight: 500 }}>{c.name}</td>
-                      <td>{STATUS_LABEL[c.status]}</td>
-                      <td className="text-muted">
-                        {c.reviewRequested === 0 ? "-" : `${c.reviewDone} / ${c.reviewRequested}人 確認済み`}
-                      </td>
-                      <td className="text-muted">{c.status === "active" ? `${c.enrolledCount}人` : "-"}</td>
-                      <td className="text-muted">{new Date(c.created_at).toLocaleDateString("ja-JP")}</td>
-                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        {c.status === "active" && (
-                          <a
-                            href={`/training/portal/course/${c.id}?step=results`}
-                            className="btn btn-outline btn-sm"
-                            style={{ marginRight: 4 }}
-                          >
-                            結果
-                          </a>
-                        )}
-                        {c.fromVideo && c.status !== "active" && (
-                          <a
-                            href={`/training/portal/video-new?courseId=${c.id}`}
-                            className="btn btn-primary btn-sm"
-                            style={{ marginRight: 4 }}
-                          >
-                            動画の手順を続ける
-                          </a>
-                        )}
-                        <a
-                          href={`/training/portal/course/${c.id}${c.status === "active" ? "?step=publish" : ""}`}
-                          className="btn btn-outline btn-sm"
-                        >
-                          開く
-                        </a>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="list-card home-list">
+            <div className="home-list-head">
+              <h2>作成したテスト</h2>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowNew(true)}>
+                ＋ 新しいテスト
+              </button>
             </div>
-          </div>
-        )}
-      </div>
-
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>カリキュラム(研修の管理)</h2>
-        </div>
-        <div className="card">
-          <p className="text-muted" style={{ marginTop: 0 }}>
-            動画テスト・座学・ロープレ・検定を日ごとに並べたカリキュラムを作り、人に割り当てます。指導者の「今日のチェック」と、全員の進み具合もここから見られます。
-          </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <a className="btn btn-primary" href="/training/portal/program">
-              カリキュラムを開く
-            </a>
-            <a className="btn btn-outline" href="/training/portal/program/today">
-              今日のチェック(指導者)
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>研修を作る</h2>
-        </div>
-        <div className="card">
-          <p className="text-muted" style={{ marginTop: 0 }}>
-            動画・スライド・Zoom の文字起こし・資料のどれからでも、AIがテスト付きの研修を作ります。「研修を作る」で、手元の材料に合わせた作り方を選べます。
-          </p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <a className="btn btn-primary" href="/training/portal/create">
-              研修を作る(作り方を選ぶ)
-            </a>
-            <a className="btn btn-outline" href="/training/portal/video-new">
-              動画をアップして作る
-            </a>
-            <a className="btn btn-outline" href="/training/portal/slide-video">
-              スライド・文字起こしから作る
-            </a>
+            {courses.length === 0 ? (
+              <p className="text-muted" style={{ margin: 0, padding: "16px" }}>
+                まだありません。「＋ 新しいテスト」から作れます。
+              </p>
+            ) : (
+              courses.map((c) => (
+                <div className="home-row" key={c.id}>
+                  <div>
+                    <a href={`/training/portal/course/${c.id}${c.status === "active" ? "?step=publish" : ""}`} className="home-row-title">
+                      {c.name}
+                    </a>
+                    <small>
+                      {new Date(c.created_at).toLocaleDateString("ja-JP")}
+                      {c.reviewRequested > 0 && ` ・ 確認 ${c.reviewDone}/${c.reviewRequested}人`}
+                      {c.status === "active" && ` ・ 受験者 ${c.enrolledCount}人`}
+                    </small>
+                  </div>
+                  <div className="home-row-acts">
+                    <span className={"pill " + STATUS_PILL[c.status]}>{STATUS_LABEL[c.status]}</span>
+                    {c.status === "active" && (
+                      <a href={`/training/portal/course/${c.id}?step=results`} className="btn btn-outline btn-sm">
+                        結果
+                      </a>
+                    )}
+                    {c.fromVideo && c.status !== "active" && (
+                      <a href={`/training/portal/video-new?courseId=${c.id}`} className="btn btn-outline btn-sm">
+                        続ける
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>新しいテストを作る</h2>
-        </div>
-        <div className="card">
+      {showNew && (
+        <EditSheet
+          title="新しいテストを作る"
+          onCancel={() => setShowNew(false)}
+          onSave={createCourse}
+          saving={creating}
+          error={error}
+          saveLabel="作成して資料の登録へ進む"
+          savingLabel="作成中..."
+        >
           <div className="field">
-            <label>テスト名</label>
+            <label htmlFor="new-course-name">テスト名</label>
             <input
+              id="new-course-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -334,23 +315,24 @@ export default function TrainingPortalHomePage() {
             />
           </div>
           <div className="field">
-            <label>目的・説明(任意。受験者にも表示されます)</label>
-            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <label htmlFor="new-course-desc">目的・説明(任意。受験者にも表示されます)</label>
+            <textarea id="new-course-desc" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
           <div className="field">
-            <label>受験対象者(任意)</label>
+            <label htmlFor="new-course-target">受験対象者(任意)</label>
             <input
+              id="new-course-target"
               type="text"
               value={targetAudience}
               onChange={(e) => setTargetAudience(e.target.value)}
               placeholder="例: 入社1年目のFP"
             />
           </div>
-          <button className="btn btn-primary" onClick={createCourse} disabled={creating}>
-            {creating ? "作成中..." : "作成して資料の登録へ進む"}
-          </button>
-        </div>
-      </div>
+          <p className="text-muted" style={{ fontSize: 13, margin: "12px 0 0" }}>
+            動画やスライドから作るときは、左の「研修を作る」から始めてください。
+          </p>
+        </EditSheet>
+      )}
     </main>
   );
 }

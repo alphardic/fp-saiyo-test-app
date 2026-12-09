@@ -142,7 +142,7 @@ export function MisplacedDateHint({
   );
 }
 
-/** 編集用の画面(スマホでは全画面、パソコンでは中央の枠) */
+/** 入力用の画面(スマホでは全画面、パソコンでは右から出る) */
 export function EditSheet({
   title,
   onCancel,
@@ -150,6 +150,9 @@ export function EditSheet({
   saving,
   error,
   children,
+  saveLabel = "保存する",
+  savingLabel = "保存中...",
+  wide = false,
 }: {
   title: string;
   onCancel: () => void;
@@ -157,17 +160,25 @@ export function EditSheet({
   saving: boolean;
   error?: string | null;
   children: ReactNode;
+  saveLabel?: string;
+  savingLabel?: string;
+  wide?: boolean;
 }) {
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [onCancel]);
   return (
     <div className="kit-overlay" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="kit-sheet">
+      <div className={"kit-sheet" + (wide ? " kit-sheet-wide" : "")}>
         <div className="kit-sheet-head">
           <h2>{title}</h2>
           <button type="button" className="btn btn-outline btn-sm" onClick={onCancel}>
@@ -183,10 +194,10 @@ export function EditSheet({
           )}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button type="button" onClick={onCancel} className="btn btn-outline">
-              キャンセル
+              やめる
             </button>
             <button type="button" onClick={onSave} disabled={saving} className="btn btn-primary">
-              {saving ? "保存中..." : "保存する"}
+              {saving ? savingLabel : saveLabel}
             </button>
           </div>
         </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import StatusPill from "@/components/StatusPill";
 import { formatMbti } from "@/lib/mbti";
 import { STRENGTHS_DOMAINS } from "@/lib/strengths";
 import {
@@ -131,6 +132,8 @@ export default function EmployeesPage() {
   const [logicCandidates, setLogicCandidates] = useState<LogicCandidateRow[]>([]);
   const [logicSessions, setLogicSessions] = useState<LogicSessionRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [query, setQuery] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [origin, setOrigin] = useState("");
   const [issuingLogicId, setIssuingLogicId] = useState<string | null>(null);
@@ -328,6 +331,7 @@ export default function EmployeesPage() {
     setNotes("");
     setStrengths(["", "", "", "", ""]);
     setAddErrors({});
+    setShowAdd(false);
     await load();
   }
 
@@ -442,20 +446,37 @@ export default function EmployeesPage() {
     );
   }
 
+  const q = query.trim();
+  const visibleEmployees = q
+    ? employees.filter((e) => [e.name, e.department, e.position].some((v) => v && v.includes(q)))
+    : employees;
+
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <h1>社員管理</h1>
-        <p>社員の基本情報とMBTIを登録します。総合レポートで使用します。</p>
+      <div className="page-head">
+        <div>
+          <h1>社員管理</h1>
+          <p>社員の基本情報とMBTIを登録します。総合レポートで使います。</p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="btn btn-primary" onClick={() => setShowAdd(true)}>
+            ＋ 社員を登録
+          </button>
+        </div>
       </div>
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>社員の登録</h2>
-        </div>
-        <div className="card">
-          <div className="kit-grid" style={{ marginBottom: 16 }}>
+      {showAdd && (
+        <EditSheet
+          title="社員を登録"
+          onCancel={() => setShowAdd(false)}
+          onSave={handleAdd}
+          saving={adding}
+          error={addError}
+          saveLabel="社員を登録する"
+          savingLabel="登録中..."
+          wide
+        >
+          <div className="kit-grid">
             <Field id="emp-name" label="氏名" required error={addErrors.name}>
               <input
                 id="emp-name"
@@ -560,19 +581,22 @@ export default function EmployeesPage() {
               </div>
             </Field>
           </div>
-          {addError && <div className="alert alert-error" style={{ marginBottom: 12 }}>{addError}</div>}
-          <button onClick={handleAdd} disabled={adding} className="btn btn-primary">
-            {adding ? "登録中..." : "社員を追加"}
-          </button>
-        </div>
-      </div>
+        </EditSheet>
+      )}
 
       <div className="section" style={{ marginBottom: 0 }}>
-        <div className="section-title">
-          <span className="dot" />
-          <h2>社員一覧</h2>
-        </div>
-        <div className="card" style={{ padding: 0 }}>
+        <div className="list-card">
+          <div className="list-tools">
+            <input
+              type="search"
+              className="search"
+              placeholder="名前・部署・役職でさがす"
+              aria-label="名前・部署・役職でさがす"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="grow">{employees.length}人</div>
+          </div>
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -588,7 +612,14 @@ export default function EmployeesPage() {
                 </tr>
               </thead>
               <tbody>
-                {employees.map((e) => {
+                {employees.length > 0 && visibleEmployees.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="table-empty">
+                      条件に合う社員がいません。
+                    </td>
+                  </tr>
+                )}
+                {visibleEmployees.map((e) => {
                   return (
                     <tr key={e.id} style={editingId === e.id ? { background: "#fff8e1" } : undefined}>
                       <td style={{ fontWeight: 500 }}>
@@ -599,18 +630,15 @@ export default function EmployeesPage() {
                           </div>
                         ) : (
                           <div style={{ fontWeight: 400, marginTop: 2 }}>
-                            <span style={{ fontSize: 11 }}>
-                              {e.strengths_requested_at
-                                ? STRENGTHS_STATUS_DOT.requested
-                                : STRENGTHS_STATUS_DOT.not_requested}{" "}
-                              {e.strengths_requested_at
-                                ? STRENGTHS_STATUS_TEXT.requested
-                                : STRENGTHS_STATUS_TEXT.not_requested}
-                            </span>
+                            <StatusPill
+                              small
+                              dot={e.strengths_requested_at ? STRENGTHS_STATUS_DOT.requested : STRENGTHS_STATUS_DOT.not_requested}
+                              text={"資質 " + (e.strengths_requested_at ? STRENGTHS_STATUS_TEXT.requested : STRENGTHS_STATUS_TEXT.not_requested)}
+                            />
                             <button
                               onClick={() => copyStrengthsRequest(e)}
                               className="btn btn-outline btn-sm"
-                              style={{ marginLeft: 6, padding: "0 6px", fontSize: 11 }}
+                              style={{ marginLeft: 6, height: 24, padding: "0 8px", fontSize: 11 }}
                             >
                               {copiedStrengthsId === e.id ? "コピーしました" : "受検依頼をコピー"}
                             </button>
@@ -629,9 +657,7 @@ export default function EmployeesPage() {
                           const status = !lc ? "not_issued" : ls?.status ?? "not_started";
                           return (
                             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                              <span style={{ fontSize: 13 }}>
-                                {LOGIC_STATUS_DOT[status]} {LOGIC_STATUS_TEXT[status]}
-                              </span>
+                              <StatusPill dot={LOGIC_STATUS_DOT[status]} text={LOGIC_STATUS_TEXT[status]} />
                               {!lc ? (
                                 <button
                                   onClick={() => issueLogicInvite(e.id)}
@@ -692,7 +718,7 @@ export default function EmployeesPage() {
               </tbody>
             </table>
             {employees.length === 0 && (
-              <div className="table-empty">まだ社員が登録されていません。</div>
+              <div className="table-empty">まだ社員が登録されていません。右上の「＋ 社員を登録」から登録してください。</div>
             )}
           </div>
         </div>
