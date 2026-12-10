@@ -117,49 +117,36 @@ export default function LogicTestAdminPage() {
 
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <h1>ロジカルテストだけ送る</h1>
-        <p>ロジカルシンキング適性テストだけを受けてもらう人を登録し、招待リンクを発行します。</p>
-      </div>
-
-      <div className="alert alert-info">
-        通常は「候補者一覧」の候補者登録から両方のテストのリンクが同時に発行されます。
-        このページは、ロジカルテストのみを単独で受けてもらいたい場合や、既存候補者一覧の確認用です。
-      </div>
-
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>候補者登録(単独発行)</h2>
+      <div className="page-head">
+        <div>
+          <h1>ロジカルテストだけ送る</h1>
+          <p>ロジカルシンキング適性テストだけを受けてもらう人を登録し、招待リンクを発行します。</p>
         </div>
-        <div className="card">
-          <div className="form-row">
-            <div className="field">
-              <label>氏名</label>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="field">
-              <label>メールアドレス</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <button onClick={handleRegister} disabled={registering} className="btn btn-primary">
-              {registering ? "登録中..." : "登録"}
+      </div>
+
+      <p className="text-muted" style={{ fontSize: 13, margin: "-8px 0 16px" }}>
+        ふだんは「候補者一覧」で候補者を招待すると、両方のテストのリンクが同時にできます。この画面は、ロジカルテストだけを受けてもらう場合に使います。
+      </p>
+
+      <div className="section" style={{ marginBottom: 0 }}>
+        <div className="list-card">
+          <div className="list-tools">
+            <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>登録する</span>
+            <input type="text" placeholder="氏名" aria-label="氏名" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: "1 1 160px", maxWidth: 220 }} />
+            <input type="email" placeholder="メールアドレス" aria-label="メールアドレス" value={email} onChange={(e) => setEmail(e.target.value)} style={{ flex: "1 1 220px", maxWidth: 300 }} />
+            <button onClick={handleRegister} disabled={registering} className="btn btn-primary btn-sm">
+              {registering ? "登録中..." : "登録してリンクを作る"}
             </button>
           </div>
-          {registerError && <div className="alert alert-error mt-24">{registerError}</div>}
-        </div>
-      </div>
-
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>候補者一覧</h2>
-        </div>
-        <div className="card">
+          {registerError && (
+            <div style={{ padding: "12px 14px 0" }}>
+              <div className="alert alert-error">{registerError}</div>
+            </div>
+          )}
           {loading ? (
-            <p className="text-muted">読み込み中...</p>
+            <p className="text-muted" style={{ padding: 16, margin: 0 }}>読み込み中...</p>
           ) : error ? (
-            <div className="alert alert-error">{error}</div>
+            <div className="alert alert-error" style={{ margin: 14 }}>{error}</div>
           ) : candidates.length === 0 ? (
             <div className="table-empty">候補者が登録されていません。</div>
           ) : (

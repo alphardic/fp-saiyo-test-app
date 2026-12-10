@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import CurriculumNav from "@/components/CurriculumNav";
-import { PORTAL_HOME_PATH, PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
+import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { KIND_GROUPS } from "@/lib/trainingProgramShared";
 import { TrainingIcon, type TrainingIconKind } from "@/components/TrainingIcons";
 
@@ -98,12 +98,9 @@ export default function CurriculumListPage() {
       <CurriculumNav active="list" manager />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap", marginBottom: 20 }}>
         <div>
-          <h1 style={{ margin: "0 0 4px", fontSize: 28 }}>カリキュラムを組む</h1>
+          <h1 style={{ margin: "0 0 4px" }}>カリキュラムを組む</h1>
           <p className="text-muted" style={{ margin: 0 }}>
             研修一覧と動画テストを、日ごとに並べたセットです。人に割り当てると、本人にリンクが1つ届きます。
-            <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
-              ポータルのトップへ
-            </a>
           </p>
         </div>
         <button className="btn btn-primary" onClick={() => setCreating(!creating)}>

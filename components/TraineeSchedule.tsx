@@ -75,8 +75,8 @@ const ROLEPLAY_KINDS = new Set(["roleplay", "exam"]);
 
 function CheckBadge({ check }: { check: TraineeCheck | null }) {
   if (!check) return <span className="text-muted" style={{ fontSize: 12 }}>未チェック</span>;
-  if (check.overallOk) return <span style={{ fontSize: 12, color: "var(--color-success, #1a7f37)", fontWeight: 700 }}>✅ 総合OK</span>;
-  if (check.done) return <span style={{ fontSize: 12, color: "#b26a00", fontWeight: 700 }}>🟡 実施済み</span>;
+  if (check.overallOk) return <span className="pill pill-ok">総合OK</span>;
+  if (check.done) return <span className="pill pill-doing">実施済み</span>;
   return <span className="text-muted" style={{ fontSize: 12 }}>未チェック</span>;
 }
 

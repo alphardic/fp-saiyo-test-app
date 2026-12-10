@@ -160,47 +160,42 @@ export default function AdminsPage() {
 
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <h1>管理者の登録</h1>
-        <p>管理者の招待・削除ができます(最高権限者のみ)。</p>
-      </div>
-
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>管理者を招待</h2>
-        </div>
-        <div className="card">
-          <div className="form-row" style={{ marginBottom: 16 }}>
-            <div className="field">
-              <label htmlFor="invite-email">メールアドレス</label>
-              <input
-                id="invite-email"
-                type="email"
-                placeholder="new-admin@example.com"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-              />
-            </div>
-            <button onClick={handleInvite} disabled={inviting} className="btn btn-primary">
-              {inviting ? "送信中..." : "招待メールを送信"}
-            </button>
-          </div>
-          {inviteError && <div className="alert alert-error">{inviteError}</div>}
-          {inviteSent && (
-            <div className="alert alert-success" style={{ marginBottom: 0 }}>
-              招待メールを送信しました。本人がリンクからパスワードを設定するとログインできます。
-            </div>
-          )}
+      <div className="page-head">
+        <div>
+          <h1>管理者の登録</h1>
+          <p>管理者の招待・削除ができます(最高権限者のみ)。</p>
         </div>
       </div>
 
       <div className="section" style={{ marginBottom: 0 }}>
-        <div className="section-title">
-          <span className="dot" />
-          <h2>管理者一覧</h2>
-        </div>
-        <div className="card">
+        <div className="list-card">
+          <div className="list-tools">
+            <label htmlFor="invite-email" style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap" }}>
+              管理者を招待
+            </label>
+            <input
+              id="invite-email"
+              type="email"
+              className="search"
+              placeholder="new-admin@example.com"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+            />
+            <button onClick={handleInvite} disabled={inviting} className="btn btn-primary btn-sm">
+              {inviting ? "送信中..." : "招待メールを送る"}
+            </button>
+            <div className="grow">{admins.length}人</div>
+          </div>
+          {(inviteError || inviteSent) && (
+            <div style={{ padding: "12px 14px 0" }}>
+              {inviteError && <div className="alert alert-error">{inviteError}</div>}
+              {inviteSent && (
+                <div className="alert alert-success">
+                  招待メールを送りました。本人がリンクからパスワードを設定するとログインできます。
+                </div>
+              )}
+            </div>
+          )}
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -216,7 +211,7 @@ export default function AdminsPage() {
                   <tr key={a.user_id}>
                     <td>{a.email ?? "-"}</td>
                     <td>
-                      <span className={a.role === "super_admin" ? "badge badge-done" : "badge badge-muted"}>
+                      <span className={a.role === "super_admin" ? "pill pill-ok" : "pill pill-none"}>
                         {ROLE_LABEL[a.role] ?? a.role}
                       </span>
                     </td>

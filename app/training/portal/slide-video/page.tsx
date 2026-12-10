@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PORTAL_HOME_PATH, PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
+import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { formatJpDate } from "@/lib/trainingProgramShared";
 
 /**
@@ -59,9 +59,6 @@ export default function SlideVideoListPage() {
         <h1>スライドと文字起こしから研修動画を作る</h1>
         <p>
           セミナーのスライド(PDF)と、話した内容の文字起こしを入れると、AIがスライドごとの読み上げ原稿を作り、女性の声で読み上げる研修動画にします。できた動画は、そのままテストづくりとカリキュラムにつながります。
-          <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
-            ポータルのトップへ
-          </a>
         </p>
       </div>
 
