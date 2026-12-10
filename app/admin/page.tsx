@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import StatusPill from "@/components/StatusPill";
 import { formatMbti, MBTI_TYPES } from "@/lib/mbti";
 import { STRENGTHS_DOMAINS } from "@/lib/strengths";
 import {
@@ -110,13 +111,29 @@ function jpDateAfterDays(n: number): string {
   });
 }
 
-function CompactStatus({ dot, text }: { dot: string; text: string }) {
+const CompactStatus = StatusPill;
+
+/** 選択肢が少ない項目を、押して選ぶボタンで出す */
+function Segmented({ id, value, options, onChange }: { id: string; value: string; options: string[]; onChange: (v: string) => void }) {
   return (
-    <span style={{ fontSize: 13, whiteSpace: "nowrap" }}>
-      {dot} {text}
-    </span>
+    <div className="seg" id={id} role="radiogroup">
+      {["", ...options].map((o) => (
+        <button key={o || "none"} type="button" role="radio" aria-checked={value === o} className={value === o ? "on" : undefined} onClick={() => onChange(o)}>
+          {o || "未選択"}
+        </button>
+      ))}
+    </div>
   );
 }
+
+type StatusFilter = "all" | "not_started" | "in_progress" | "submitted" | "graded";
+const STATUS_FILTERS: { key: StatusFilter; label: string; color?: string }[] = [
+  { key: "all", label: "すべて" },
+  { key: "not_started", label: "未受験", color: "#9aa3b2" },
+  { key: "in_progress", label: "受験中", color: "#d9a400" },
+  { key: "submitted", label: "採点待ち", color: "#e07a2a" },
+  { key: "graded", label: "採点済", color: "#23935a" },
+];
 
 function StrengthSelects({
   values,
@@ -213,6 +230,10 @@ export default function AdminDashboardPage() {
   const [inviteCopied, setInviteCopied] = useState(false);
 
   const [myRole, setMyRole] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [showFollow, setShowFollow] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [query, setQuery] = useState("");
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -328,6 +349,7 @@ export default function AdminDashboardPage() {
     setFpAffiliation("");
     setBirthdate("");
     setAddErrors({});
+    setShowAdd(false);
     await load();
   }
 
@@ -376,6 +398,13 @@ export default function AdminDashboardPage() {
     setSelectedIds([]);
     setShowInviteList(false);
   }
+
+  const q = query.trim().toLowerCase();
+  const visibleCandidates = candidates.filter((c) => {
+    if (statusFilter !== "all" && (sessionFor(c.id)?.status ?? "not_started") !== statusFilter) return false;
+    if (q && !c.name.toLowerCase().includes(q) && !c.email.toLowerCase().includes(q)) return false;
+    return true;
+  });
 
   const canCompare =
     selectedIds.length >= 2 &&
@@ -721,87 +750,69 @@ export default function AdminDashboardPage() {
 
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <h1>候補者管理</h1>
-            <p>候補者の招待と受験状況を管理します。</p>
-          </div>
+      <div className="page-head">
+        <div>
+          <h1>候補者管理</h1>
+          <p>候補者を招待して、2つのテストの受験状況を見ます。</p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="btn btn-primary" onClick={() => setShowAdd(true)}>
+            ＋ 候補者を招待
+          </button>
         </div>
       </div>
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>候補者の招待</h2>
-        </div>
-        <div className="card">
-          <div className="form-row" style={{ marginBottom: 16 }}>
+      <div className="kpis" role="group" aria-label="受験の状態で絞り込む">
+        {STATUS_FILTERS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className={"kpi" + (statusFilter === f.key ? " active" : "")}
+            aria-pressed={statusFilter === f.key}
+            onClick={() => setStatusFilter(f.key)}
+          >
+            <small>
+              {f.color && <i style={{ background: f.color }} />}
+              {f.label}
+            </small>
+            <b>{f.key === "all" ? candidates.length : candidates.filter((c) => (sessionFor(c.id)?.status ?? "not_started") === f.key).length}</b>
+          </button>
+        ))}
+      </div>
+
+      {showAdd && (
+        <EditSheet
+          title="候補者を招待"
+          onCancel={() => setShowAdd(false)}
+          onSave={handleAddCandidate}
+          saving={adding}
+          error={addError}
+          saveLabel="招待してリンクを作る"
+          savingLabel="登録中..."
+        >
+          <div className="kit-grid">
             <div className={"field" + (addErrors.name ? " field-invalid" : "")}>
               <label htmlFor="cand-name">氏名(必須)</label>
-              <input
-                id="cand-name"
-                type="text"
-                placeholder="山田 太郎"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
+              <input id="cand-name" type="text" placeholder="山田 太郎" value={name} onChange={(e) => setName(e.target.value)} />
               {addErrors.name && <div className="field-error">⚠ {addErrors.name}</div>}
             </div>
-            <div className={"field" + (addErrors.email ? " field-invalid" : "")}>
+            <div className={"field" + (addErrors.birthdate ? " field-invalid" : "")}>
+              <label htmlFor="cand-birthdate">生年月日(必須)</label>
+              <BirthdateInput id="cand-birthdate" value={birthdate} onChange={setBirthdate} />
+              {addErrors.birthdate && <div className="field-error">⚠ {addErrors.birthdate}</div>}
+            </div>
+            <div className={"field kit-field-wide" + (addErrors.email ? " field-invalid" : "")}>
               <label htmlFor="cand-email">メールアドレス(必須)</label>
-              <input
-                id="cand-email"
-                type="email"
-                placeholder="taro@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
+              <input id="cand-email" type="email" placeholder="taro@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
               {addErrors.email && <div className="field-error">⚠ {addErrors.email}</div>}
             </div>
-          </div>
-          <div className="form-row" style={{ marginBottom: 16 }}>
             <div className="field">
               <label htmlFor="cand-age">年齢(任意)</label>
-              <input
-                id="cand-age"
-                type="number"
-                min={0}
-                placeholder="30"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="cand-fp-exp">金融・FP実務経験(任意)</label>
-              <select
-                id="cand-fp-exp"
-                value={fpExperience}
-                onChange={(e) => setFpExperience(e.target.value)}
-              >
-                <option value="">未選択</option>
-                {FP_EXPERIENCE_OPTIONS.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+              <input id="cand-age" type="number" min={0} placeholder="30" value={age} onChange={(e) => setAge(e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="cand-fp-license">FP資格(任意)</label>
-              <select
-                id="cand-fp-license"
-                value={fpLicense}
-                onChange={(e) => setFpLicense(e.target.value)}
-              >
+              <select id="cand-fp-license" value={fpLicense} onChange={(e) => setFpLicense(e.target.value)}>
                 <option value="">未選択</option>
                 {FP_LICENSE_OPTIONS.map((v) => (
                   <option key={v} value={v}>
@@ -810,46 +821,35 @@ export default function AdminDashboardPage() {
                 ))}
               </select>
             </div>
-            <div className="field">
+            <div className="field kit-field-wide">
+              <label htmlFor="cand-fp-exp">金融・FP実務経験(任意)</label>
+              <Segmented id="cand-fp-exp" value={fpExperience} options={FP_EXPERIENCE_OPTIONS} onChange={setFpExperience} />
+            </div>
+            <div className="field kit-field-wide">
               <label htmlFor="cand-fp-affiliation">区分(任意)</label>
-              <select
-                id="cand-fp-affiliation"
-                value={fpAffiliation}
-                onChange={(e) => setFpAffiliation(e.target.value)}
-              >
-                <option value="">未選択</option>
-                {FP_AFFILIATION_OPTIONS.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+              <Segmented id="cand-fp-affiliation" value={fpAffiliation} options={FP_AFFILIATION_OPTIONS} onChange={setFpAffiliation} />
             </div>
-            <div className={"field" + (addErrors.birthdate ? " field-invalid" : "")}>
-              <label htmlFor="cand-birthdate">生年月日(必須)</label>
-              <BirthdateInput id="cand-birthdate" value={birthdate} onChange={setBirthdate} />
-              {addErrors.birthdate && <div className="field-error">⚠ {addErrors.birthdate}</div>}
-            </div>
-            <button onClick={handleAddCandidate} disabled={adding} className="btn btn-primary">
-              {adding ? "登録中..." : "候補者を追加"}
-            </button>
           </div>
-          <p className="text-muted" style={{ fontSize: 12, marginBottom: 0 }}>
-            ※ 登録すると、金融リテラシーチェックテストとロジカルシンキング適性テスト、両方の招待リンクが同時に発行されます。
+          <p className="text-muted" style={{ fontSize: 13, margin: "16px 0 0", background: "#f6f8fb", borderRadius: 8, padding: "10px 12px" }}>
+            招待すると、金融リテラシーチェックテストとロジカルシンキング適性テストの2つの招待リンクができます。
           </p>
-          {addError && <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>{addError}</div>}
-        </div>
-      </div>
+        </EditSheet>
+      )}
 
       {followUps.length > 0 && (
-        <div className="section">
-          <div className="section-title">
-            <span className="dot" />
-            <h2>フォローが必要な候補者({followUps.length}名)</h2>
-          </div>
+        <div className="section" style={{ marginBottom: 16 }}>
           <div className="card" style={{ padding: 0 }}>
-            <p className="text-muted" style={{ fontSize: 13, margin: 0, padding: "16px 20px 4px" }}>
-              招待から{FOLLOW_UP_AFTER_DAYS}日たっても、テストが終わっていない候補者です。「催促文をコピー」で、受験リンクと期限の入った文面をコピーできます。LINEやメールに貼り付けて送ってください。30日以上たった方は、辞退かどうかの確認か、候補者の削除をご検討ください。
+            <button type="button" className="follow-bar" aria-expanded={showFollow} onClick={() => setShowFollow((v) => !v)}>
+              <span className="pill pill-wait">フォローが必要</span>
+              <span>
+                招待から{FOLLOW_UP_AFTER_DAYS}日たってもテストが終わっていない候補者が <b>{followUps.length}人</b> います
+              </span>
+              <span className="follow-toggle">{showFollow ? "閉じる ▴" : "見る ▾"}</span>
+            </button>
+            {showFollow && (
+            <>
+            <p className="text-muted" style={{ fontSize: 13, margin: 0, padding: "0 20px 8px" }}>
+              「催促文をコピー」で、受験リンクと期限の入った文面をコピーできます。LINEやメールに貼り付けて送ってください。30日以上たった方は、辞退かどうかの確認か、候補者の削除をご検討ください。
             </p>
             <div className="table-wrap">
               <table className="table">
@@ -893,58 +893,54 @@ export default function AdminDashboardPage() {
                 </tbody>
               </table>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}
 
       <div className="section" style={{ marginBottom: 0 }}>
-        <div className="section-title">
-          <span className="dot" />
-          <h2>候補者一覧</h2>
-        </div>
-        <div className="card" style={{ padding: 0 }}>
-          <div style={{ padding: "20px 20px 12px" }}>
-            {gradeError && <div className="alert alert-error">{gradeError}</div>}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 8,
-              }}
-            >
-              <span className="text-muted" style={{ fontSize: 12 }}>
-                🟢採点済　🟡受験中　🟠採点待ち　⚪未受験　⚫未発行
-              </span>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button onClick={selectAllNotStarted} className="btn btn-outline btn-sm">
-                  未受験を選択
-                </button>
-                <button
-                  onClick={clearSelection}
-                  disabled={selectedIds.length === 0}
-                  className="btn btn-outline btn-sm"
-                >
-                  選択解除
-                </button>
-                <button
-                  onClick={() => setShowInviteList(true)}
-                  disabled={selectedIds.length === 0}
-                  className="btn btn-outline btn-sm"
-                >
-                  招待リンク一覧
-                </button>
-                <button onClick={goToCompare} disabled={!canCompare} className="btn btn-primary btn-sm">
-                  比較する({selectedIds.length})
-                </button>
-              </div>
+        <div className="list-card">
+          <div className="list-tools">
+            <input
+              type="search"
+              className="search"
+              placeholder="名前・メールでさがす"
+              aria-label="名前・メールでさがす"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button onClick={selectAllNotStarted} className="btn btn-outline btn-sm">
+              未受験をまとめて選ぶ
+            </button>
+            <div className="grow">
+              {selectedIds.length > 0 && (
+                <>
+                  <span>{selectedIds.length}人を選択中</span>
+                  <button onClick={clearSelection} className="btn btn-ghost btn-sm">
+                    選択を外す
+                  </button>
+                  <button onClick={() => setShowInviteList(true)} className="btn btn-outline btn-sm">
+                    招待リンク一覧
+                  </button>
+                </>
+              )}
+              <button
+                onClick={goToCompare}
+                disabled={!canCompare}
+                className="btn btn-primary btn-sm"
+                title="採点済の人を2人以上選ぶと比べられます"
+              >
+                比較する
+              </button>
             </div>
-
+          </div>
+          <div style={{ padding: gradeError || showInviteList ? "12px 14px 0" : 0 }}>
+            {gradeError && <div className="alert alert-error">{gradeError}</div>}
             {showInviteList && (
               <div
                 className="card"
-                style={{ background: "#f7f8fa", marginTop: 12, marginBottom: 0, padding: 16 }}
+                style={{ background: "#f7f8fa", marginTop: 0, marginBottom: 12, padding: 16, boxShadow: "none" }}
               >
                 <div
                   style={{
@@ -990,7 +986,14 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {candidates.map((c) => {
+                {visibleCandidates.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="table-empty">
+                      {candidates.length === 0 ? "まだ候補者がいません。右上の「＋ 候補者を招待」から招待してください。" : "条件に合う候補者がいません。"}
+                    </td>
+                  </tr>
+                )}
+                {visibleCandidates.map((c) => {
                   const session = sessionFor(c.id);
                   const mainStatus = session?.status ?? "not_started";
                   const lc = logicCandidateFor(c.id);
@@ -1003,7 +1006,7 @@ export default function AdminDashboardPage() {
 
                   return (
                     <>
-                      <tr key={c.id} style={editingId === c.id ? { height: 52, background: "#fff8e1" } : { height: 52 }}>
+                      <tr key={c.id} className="cand-row" style={editingId === c.id ? { height: 52, background: "#fff8e1" } : { height: 52 }}>
                         <td style={{ padding: "8px 12px" }}>
                           <input
                             type="checkbox"
@@ -1011,8 +1014,9 @@ export default function AdminDashboardPage() {
                             onChange={() => toggleSelect(c.id)}
                           />
                         </td>
-                        <td style={{ padding: "8px 12px", fontWeight: 500 }}>
+                        <td style={{ padding: "8px 12px", fontWeight: 600 }}>
                           {c.name}
+                          <div className="text-muted" style={{ fontSize: 12, fontWeight: 400 }}>{c.email}</div>
                           {c.hired_employee_id && (
                             <span
                               className="badge badge-done"
@@ -1121,7 +1125,7 @@ export default function AdminDashboardPage() {
                         </td>
                       </tr>
                       {expandedId === c.id && (
-                        <tr key={c.id + "-detail"}>
+                        <tr key={c.id + "-detail"} className="cand-detail">
                           <td colSpan={6} style={{ background: "#f8fafc", padding: "16px 24px" }}>
                             <div
                               style={{

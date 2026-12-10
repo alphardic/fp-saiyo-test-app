@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/browser";
-import { portalApi, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
+import { portalApi, PORTAL_HOME_PATH, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
+import HeaderBrand from "@/components/HeaderBrand";
 
 /**
  * 社員用ページ(/training/portal/*)の共通メニュー。
@@ -71,7 +72,7 @@ export default function PortalNav() {
   }, [pathname]);
 
   // ログイン画面にはメニューを出さない
-  if (pathname === PORTAL_LOGIN_PATH || !loggedIn) return null;
+  if (pathname === PORTAL_LOGIN_PATH) return null;
 
   const items = ITEMS.filter((i) => !i.managerOnly || manager);
   const current = items.find((i) => i.match(pathname));
@@ -93,42 +94,44 @@ export default function PortalNav() {
   );
 
   return (
-    <nav className="adm-nav no-print" aria-label="社員用ページのメニュー">
-      <div className="adm-tabs">
-        <div className="adm-inner">
-          {items.map((i) => link(i, "adm-tab"))}
-          <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-            {isAdmin && (
-              <a href="/admin/training" className="adm-logout" style={{ textDecoration: "none" }}>
-                管理画面へ
-              </a>
-            )}
-            <button type="button" className="adm-logout" style={{ marginLeft: 0 }} onClick={logout}>
-              ログアウト
+    <header className="hdr no-print">
+      <div className="hdr-inner">
+        <HeaderBrand href={PORTAL_HOME_PATH} />
+        {loggedIn && (
+          <>
+            <nav className="hdr-tabs" aria-label="社員用ページのメニュー">
+              {items.map((i) => link(i, "hdr-tab"))}
+            </nav>
+            <span className="hdr-where">社員用ページ{current ? " › " + current.label : ""}</span>
+            <div className="hdr-right">
+              {isAdmin && (
+                <a href="/admin/training" className="btn btn-outline btn-sm">
+                  管理画面へ
+                </a>
+              )}
+              <button type="button" className="btn btn-outline btn-sm" onClick={logout}>
+                ログアウト
+              </button>
+            </div>
+            <button type="button" className="hdr-mbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+              {open ? "✕ 閉じる" : "☰ メニュー"}
             </button>
-          </span>
-        </div>
-      </div>
-
-      <div className="adm-mbar">
-        <span className="adm-mcurrent">社員用ページ{current ? " › " + current.label : ""}</span>
-        <button type="button" className="adm-mbtn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? "✕ 閉じる" : "☰ メニュー"}
-        </button>
+          </>
+        )}
       </div>
       {open && (
-        <div className="adm-drawer">
-          {items.map((i) => link(i, "adm-ditem"))}
+        <div className="hdr-drawer">
+          {items.map((i) => link(i, "hdr-ditem"))}
           {isAdmin && (
-            <a href="/admin/training" className="adm-ditem">
+            <a href="/admin/training" className="hdr-ditem">
               管理画面へ
             </a>
           )}
-          <button type="button" className="adm-ditem" onClick={logout}>
+          <button type="button" className="hdr-ditem" onClick={logout}>
             ログアウト
           </button>
         </div>
       )}
-    </nav>
+    </header>
   );
 }
