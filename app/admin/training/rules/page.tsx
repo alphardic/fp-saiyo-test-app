@@ -85,10 +85,7 @@ export default function TrainingRulesPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/training/authoring" className="text-muted" style={{ fontSize: 13 }}>
-          ← 承認一覧へ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>作問ルール</h1>
+        <h1>作問ルール</h1>
         <p>
           AIが社内テストの問題を作る・直すときに必ず守るルールです。社員や管理者が問題に指摘をすると、今後にも活かせる内容は自動でここに追加されます。
           内容が不適切なものはOFFにするか書き換えてください(現在 有効 {activeCount}件 / 全{rules.length}件)。

@@ -166,10 +166,7 @@ export default function TrainingAuthoringAdminPage() {
   return (
     <main className="page page-wide">
       <div className="page-header">
-        <a href="/admin/training" className="text-muted" style={{ fontSize: 13 }}>
-          ← 分野別社内テストへ戻る
-        </a>
-        <h1 style={{ marginTop: 8 }}>社員が作ったテスト</h1>
+        <h1>社員が作ったテスト</h1>
         <p>
           社員は社員用ページでAIとテストを作り、承認なしで配布できます。配布が始まると田中さんあてにお知らせメールが届きます。
           ここでは問題と受験結果をあとから確認できます。

@@ -1119,3 +1119,17 @@ input.kit-date { min-height: 40px; padding-top: 8px; padding-bottom: 8px; font-s
 @media (max-width: 640px) {
   .follow-bar { padding: 12px 14px; gap: 8px; font-size: 13px; }
 }
+
+/* ---------- 残りの画面(2026-12-10 田中さん「残りもやって」) ---------- */
+/* 見出しの金の丸をやめ、文字だけの見出しにそろえる */
+.section { margin-bottom: 28px; }
+.section-title { margin-bottom: 10px; gap: 8px; }
+.section-title .dot { display: none; }
+.section-title h2 { font-size: 17px; margin: 0; color: var(--color-text); }
+.page-header > a.text-muted, .page-header a.text-muted.no-print { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; text-decoration: none; color: var(--color-text-muted); }
+.page-header > a.text-muted:hover { color: var(--color-navy); }
+.card > .table-wrap:only-child { border: 0; }
+.badge { height: 24px; padding: 0 10px; line-height: 1; white-space: nowrap; }
+.badge-done { background: #e6f5ec; color: #1d7a4b; }
+.badge-progress { background: #fff7d6; color: #8a6600; }
+.badge-muted { background: #eef0f4; color: #5b6577; }

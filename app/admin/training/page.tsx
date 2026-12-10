@@ -141,10 +141,10 @@ export default function TrainingAdminPage() {
   /** 受講者の動画視聴状況の表示 */
   function videoCell(enrollmentId: string) {
     const p = videoProgress[enrollmentId];
-    if (!p || p.video_url !== videoUrl) return <span className="text-muted">⚪ 未視聴</span>;
-    if (p.completed_at) return <span style={{ color: "var(--color-success, #1a7f37)" }}>🟢 視聴済み</span>;
+    if (!p || p.video_url !== videoUrl) return <span className="pill pill-none">未視聴</span>;
+    if (p.completed_at) return <span className="pill pill-ok">視聴済み</span>;
     const percent = p.duration_sec > 0 ? Math.min(99, Math.floor((p.watched_sec / p.duration_sec) * 100)) : 0;
-    return <span>🟡 {percent}%</span>;
+    return <span className="pill pill-doing">{percent}%</span>;
   }
 
   async function saveVideo(value: string | null) {
@@ -509,8 +509,7 @@ export default function TrainingAdminPage() {
                       className="text-muted"
                       style={{ marginTop: 0, marginBottom: 12, fontSize: 13 }}
                     >
-                      受講対象者 {enrolledRows.length}名 ── 🟢 合格 {passedCount} / ⚪ 未受験{" "}
-                      {notAttemptedCount} / 🔴 不合格 {failedCount}
+                      受講対象者 {enrolledRows.length}名 ・ 合格 {passedCount} ・ 未受験 {notAttemptedCount} ・ 不合格 {failedCount}
                     </p>
                     {notPassedRows.length > 0 && (
                       <div className="card" style={{ background: "#f7f8fa", padding: 16 }}>
@@ -553,17 +552,11 @@ export default function TrainingAdminPage() {
                                   )}
                                   <td>
                                     {passed ? (
-                                      <span
-                                        style={{ color: "var(--color-success, #1a7f37)" }}
-                                      >
-                                        🟢 合格
-                                      </span>
+                                      <span className="pill pill-ok">合格</span>
                                     ) : attemptCount > 0 ? (
-                                      <span style={{ color: "var(--color-error)" }}>
-                                        🔴 不合格
-                                      </span>
+                                      <span className="pill pill-wait">不合格</span>
                                     ) : (
-                                      <span className="text-muted">⚪ 未受験</span>
+                                      <span className="pill pill-none">未受験</span>
                                     )}
                                   </td>
                                   <td className="text-muted">{attemptCount}回</td>

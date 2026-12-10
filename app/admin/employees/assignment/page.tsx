@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import { EditSheet } from "@/components/AdminFormKit";
 import { getKyuseiKigaku, getRokuseiSenjutsu } from "@/lib/fortune";
 import { computeCompatibility, CompatibilityProfile } from "@/lib/compatibility";
 import type { RoleFitEntry, TeamAnalysis } from "@/lib/aiGrading";
@@ -53,6 +54,7 @@ export default function AssignmentPage() {
   const [department, setDepartment] = useState("");
   const [goal, setGoal] = useState("");
   const [adding, setAdding] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
@@ -133,6 +135,7 @@ export default function AssignmentPage() {
     setName("");
     setDepartment("");
     setGoal("");
+    setShowAdd(false);
     await load();
   }
 
@@ -351,19 +354,30 @@ export default function AssignmentPage() {
 
   return (
     <main className="page page-wide">
-      <div className="page-header">
-        <h1>配属シミュレーション</h1>
-        <p>
-          チームを登録し、リーダー・メンバーをドラッグ&ドロップで配属しましょう。メンバーが揃ったら「AIでチーム分析」で、相性・強み・目標達成へのアドバイスを生成できます。
-        </p>
+      <div className="page-head">
+        <div>
+          <h1>配属シミュレーション</h1>
+          <p>
+            チームを登録し、リーダー・メンバーをドラッグ&ドロップで配属しましょう。メンバーが揃ったら「AIでチーム分析」で、相性・強み・目標達成へのアドバイスを生成できます。
+          </p>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="btn btn-primary" onClick={() => setShowAdd(true)}>
+            ＋ チームを追加
+          </button>
+        </div>
       </div>
 
-      <div className="section">
-        <div className="section-title">
-          <span className="dot" />
-          <h2>チームの登録</h2>
-        </div>
-        <div className="card">
+      {showAdd && (
+        <EditSheet
+          title="チームを追加"
+          onCancel={() => setShowAdd(false)}
+          onSave={handleAddTeam}
+          saving={adding}
+          error={addError}
+          saveLabel="チームを追加する"
+          savingLabel="登録中..."
+        >
           <div className="form-row" style={{ marginBottom: 16 }}>
             <div className="field">
               <label htmlFor="team-name">チーム名</label>
@@ -398,11 +412,15 @@ export default function AssignmentPage() {
                 style={{ width: "100%" }}
               />
             </div>
-            <button onClick={handleAddTeam} disabled={adding} className="btn btn-primary">
-              {adding ? "登録中..." : "チームを追加"}
-            </button>
           </div>
-          {addError && <div className="alert alert-error" style={{ marginBottom: 0 }}>{addError}</div>}
+        </EditSheet>
+      )}
+
+      <div className="section" style={teams.length === 0 ? { display: "none" } : undefined}>
+        <div className="section-title">
+          <h2>チーム一覧</h2>
+        </div>
+        <div className="card">
 
           {teams.length > 0 && (
             <div className="table-wrap" style={{ marginTop: 16 }}>
@@ -667,7 +685,7 @@ export default function AssignmentPage() {
             })}
             {teams.length === 0 && (
               <div className="text-muted" style={{ fontSize: 13 }}>
-                まだチームが登録されていません。上のフォームから登録してください。
+                まだチームが登録されていません。右上の「＋ チームを追加」から登録してください。
               </div>
             )}
           </div>

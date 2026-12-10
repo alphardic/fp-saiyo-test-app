@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { portalHeaders, PORTAL_HOME_PATH, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
+import { portalHeaders, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
 import { canvasToPngBase64, drawThumbnail, type ThumbnailCopy } from "@/lib/trainingThumbnail";
 import { chunkCount, chunkToWavBase64, decodeAudio } from "@/lib/videoAudio";
 import { tusUpload } from "@/lib/tusUpload";
@@ -666,9 +666,6 @@ function VideoNewPageInner() {
         <h1>研修動画から研修を作る</h1>
         <p>
           動画をアップロードすると、文字起こし・タイトル・テストづくりまでAIが自動で進めます。送信が終われば画面を閉じても大丈夫です。待っている間に、伝えたいことや招待する人を入れておけます。
-          <a href={PORTAL_HOME_PATH} style={{ marginLeft: 8 }}>
-            ポータルのトップへ戻る
-          </a>
           <a href="/training/portal/slide-video" style={{ marginLeft: 8 }}>
             動画が無いときは、スライドと文字起こしから作る
           </a>
