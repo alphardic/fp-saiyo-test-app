@@ -1030,30 +1030,33 @@ input.kit-date { padding-left: 40px; background: #fff; border-color: #d5dbe4; cu
 .follow-bar { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 18px; background: none; border: 0; font: inherit; font-size: 14px; color: var(--color-text); text-align: left; cursor: pointer; flex-wrap: wrap; }
 .follow-toggle { margin-left: auto; color: var(--color-navy-light); font-weight: 600; font-size: 13px; white-space: nowrap; }
 
-/* 候補者一覧: スマホでは1人1枚のカードにする */
+/* 候補者一覧: スマホでは1人1枚のカードにする
+   1行目 名前と詳細ボタン / 2行目 年齢・区分 / 3行目 金融とロジカルの札。メール・MBTI・資質は「詳細」で見る */
 @media (max-width: 640px) {
   .cand-table-wrap { overflow: visible !important; }
   .cand-table-wrap table, .cand-table-wrap tbody { display: block; }
   .cand-table-wrap thead { display: none; }
   .cand-table-wrap tr.cand-row {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto;
-    grid-template-areas: "chk name act" ". attr attr" ". main logic";
-    gap: 4px 8px;
+    grid-template-columns: 28px auto minmax(0, 1fr) auto;
+    grid-template-areas: "chk name name act" ". attr attr attr" ". main logic logic";
+    column-gap: 10px;
+    row-gap: 6px;
     align-items: center;
     padding: 12px 14px;
     border-bottom: 1px solid var(--color-border);
     height: auto !important;
   }
-  .cand-table-wrap tr.cand-row > td { padding: 0 !important; border: 0 !important; }
+  .cand-table-wrap tr.cand-row > td { padding: 0 !important; border: 0 !important; min-width: 0; }
   .cand-table-wrap tr.cand-row > td:nth-child(1) { grid-area: chk; }
-  .cand-table-wrap tr.cand-row > td:nth-child(2) { grid-area: name; }
-  .cand-table-wrap tr.cand-row > td:nth-child(3) { grid-area: attr; }
-  .cand-table-wrap tr.cand-row > td:nth-child(4) { grid-area: main; }
-  .cand-table-wrap tr.cand-row > td:nth-child(5) { grid-area: logic; justify-self: start; }
+  .cand-table-wrap tr.cand-row > td:nth-child(2) { grid-area: name; font-size: 15px; line-height: 1.4; }
+  .cand-table-wrap tr.cand-row > td:nth-child(3) { grid-area: attr; font-size: 12px !important; }
+  .cand-table-wrap tr.cand-row > td:nth-child(4) { grid-area: main; white-space: nowrap; }
+  .cand-table-wrap tr.cand-row > td:nth-child(5) { grid-area: logic; white-space: nowrap; }
   .cand-table-wrap tr.cand-row > td:nth-child(6) { grid-area: act; }
-  .cand-table-wrap tr.cand-row > td:nth-child(4)::before { content: "金融 "; font-size: 11px; color: var(--color-text-muted); }
-  .cand-table-wrap tr.cand-row > td:nth-child(5)::before { content: "ロジカル "; font-size: 11px; color: var(--color-text-muted); }
+  .cand-table-wrap tr.cand-row > td:nth-child(4)::before { content: "金融"; font-size: 11px; color: var(--color-text-muted); margin-right: 4px; }
+  .cand-table-wrap tr.cand-row > td:nth-child(5)::before { content: "ロジカル"; font-size: 11px; color: var(--color-text-muted); margin-right: 4px; }
+  .cand-table-wrap tr.cand-row .cand-list-extra { display: none; }
   .cand-table-wrap tr.cand-detail, .cand-table-wrap tr.cand-detail > td { display: block; }
   .cand-table-wrap tr:not(.cand-row):not(.cand-detail) { display: block; }
 }
@@ -1104,3 +1107,15 @@ input.kit-date { min-height: 40px; padding-top: 8px; padding-bottom: 8px; font-s
 .cur-nav a.active { background: var(--color-navy); color: #fff; }
 .cur-nav-no { color: var(--color-gold); }
 .cur-nav a.active .cur-nav-no { color: var(--color-gold-light); }
+
+.cand-email { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .cand-table-wrap td.cand-detail-cell { padding: 14px !important; }
+  .cand-table-wrap td.cand-detail-cell .btn { white-space: normal; height: auto; min-height: 32px; padding-top: 6px; padding-bottom: 6px; line-height: 1.3; }
+}
+@media (max-width: 860px) {
+  .kpis { display: flex; flex-wrap: wrap; overflow: visible; }
+}
+@media (max-width: 640px) {
+  .follow-bar { padding: 12px 14px; gap: 8px; font-size: 13px; }
+}

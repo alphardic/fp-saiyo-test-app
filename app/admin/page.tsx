@@ -1016,17 +1016,14 @@ export default function AdminDashboardPage() {
                         </td>
                         <td style={{ padding: "8px 12px", fontWeight: 600 }}>
                           {c.name}
-                          <div className="text-muted" style={{ fontSize: 12, fontWeight: 400 }}>{c.email}</div>
                           {c.hired_employee_id && (
-                            <span
-                              className="badge badge-done"
-                              style={{ marginLeft: 8, verticalAlign: "middle" }}
-                            >
+                            <span className="pill pill-ok" style={{ marginLeft: 8, verticalAlign: "middle", height: 20, fontSize: 11 }}>
                               入社済み
                             </span>
                           )}
+                          <div className="text-muted cand-email cand-list-extra" style={{ fontSize: 12, fontWeight: 400 }}>{c.email}</div>
                           {c.strengths && c.strengths.length > 0 && (
-                            <div className="text-muted" style={{ fontSize: 11, fontWeight: 400 }}>
+                            <div className="text-muted cand-list-extra" style={{ fontSize: 11, fontWeight: 400 }}>
                               {c.strengths.join(", ")}
                             </div>
                           )}
@@ -1040,7 +1037,7 @@ export default function AdminDashboardPage() {
                         <td style={{ padding: "8px 12px" }}>
                           <CompactStatus dot={LOGIC_STATUS_DOT[logicStatus]} text={LOGIC_STATUS_TEXT[logicStatus]} />
                           {lc?.mbti && (
-                            <span className="text-muted" style={{ fontSize: 11, marginLeft: 6 }}>
+                            <span className="text-muted cand-list-extra" style={{ fontSize: 11, marginLeft: 6 }}>
                               {formatMbti(lc.mbti)}
                             </span>
                           )}
@@ -1126,19 +1123,21 @@ export default function AdminDashboardPage() {
                       </tr>
                       {expandedId === c.id && (
                         <tr key={c.id + "-detail"} className="cand-detail">
-                          <td colSpan={6} style={{ background: "#f8fafc", padding: "16px 24px" }}>
+                          <td colSpan={6} className="cand-detail-cell" style={{ background: "#f8fafc", padding: "16px 24px" }}>
                             <div
                               style={{
                                 display: "flex",
                                 justifyContent: "space-between",
                                 alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: 8,
                                 marginBottom: 12,
                               }}
                             >
-                              <div style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
+                              <div className="cand-email" style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
                                 {c.email}
                               </div>
-                              <div style={{ display: "flex", gap: 8 }}>
+                              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                                 {c.hired_employee_id ? (
                                   <a
                                     href={"/admin/employees/" + c.hired_employee_id}
