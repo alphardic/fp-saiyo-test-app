@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { PORTAL_LOGIN_PATH, portalApi } from "@/lib/trainingPortalClient";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { tusUpload } from "@/lib/tusUpload";
+import { TRANSCRIPT_ACCEPT, readTranscriptFile } from "@/lib/transcriptFile";
 import {
   canRenderVideo,
   canvasToJpegBase64,
@@ -70,14 +71,6 @@ async function keepScreenOn(): Promise<() => void> {
   }
 }
 
-/** 字幕ファイル(SRT・VTT)の時刻や番号を除いて、文字だけにする */
-function cleanTranscript(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && l !== "WEBVTT" && !l.includes("-->") && !/^\d+$/.test(l))
-    .join("\n");
-}
 
 function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -250,7 +243,13 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
   }
 
   async function chooseTranscriptFile(file: File) {
-    const text = cleanTranscript(await file.text());
+    let text: string;
+    try {
+      text = await readTranscriptFile(file);
+    } catch (e) {
+      setMessage({ type: "error", text: (e as Error).message });
+      return;
+    }
     setTranscriptRaw((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
     setDirty(true);
   }
@@ -502,10 +501,10 @@ export default function SlideVideoEditorPage({ params }: { params: { id: string 
               }}
             />
             <label style={{ fontSize: 13, fontWeight: 400, marginTop: 6, display: "block" }}>
-              ファイルから読み込む(Zoom の .vtt / .txt / 字幕の .srt):{" "}
+              ファイルから読み込む(Zoom の .vtt / Word の .docx / .txt / 字幕の .srt):{" "}
               <input
                 type="file"
-                accept=".txt,.srt,.vtt,text/plain"
+                accept={TRANSCRIPT_ACCEPT}
                 style={{ width: "auto" }}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
