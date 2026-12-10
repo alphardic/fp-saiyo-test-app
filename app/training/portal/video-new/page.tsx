@@ -6,6 +6,7 @@ import { portalHeaders, PORTAL_HOME_PATH, PORTAL_LOGIN_PATH } from "@/lib/traini
 import { canvasToPngBase64, drawThumbnail, type ThumbnailCopy } from "@/lib/trainingThumbnail";
 import { chunkCount, chunkToWavBase64, decodeAudio } from "@/lib/videoAudio";
 import { tusUpload } from "@/lib/tusUpload";
+import { TRANSCRIPT_ACCEPT, readTranscriptFile } from "@/lib/transcriptFile";
 
 /**
  * 研修動画から研修を作る(社員用ポータル)。
@@ -130,7 +131,10 @@ function VideoNewPageInner() {
   // 1. アップロード
   const [file, setFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [stageProgress, setStageProgress] = useState<{ done: number; total: number } | null>(null);
+  const [stageProgress, setStageProgress] = useState<{ done: number; total: number; read?: number } | null>(null);
+  /** 動画から音声を取り出せなかったときの理由(文字起こしのファイルで続けてもらう) */
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [pastedTranscript, setPastedTranscript] = useState("");
   // 待っている間に入れておくこと
   const [settings, setSettings] = useState<Settings>({ keyMessage: "", glossary: "", roleplayPoints: "", dueDate: "" });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -317,7 +321,7 @@ function VideoNewPageInner() {
   async function stageAudio(id: string, videoFile: File) {
     setStageProgress({ done: 0, total: 0 });
     try {
-      const track = await decodeAudio(videoFile);
+      const track = await decodeAudio(videoFile, (read) => setStageProgress({ done: 0, total: 0, read }));
       const total = chunkCount(track, AUDIO_CHUNK_SEC);
       let next = 0;
       let done = 0;
@@ -363,10 +367,25 @@ function VideoNewPageInner() {
       setCourseId(created.courseId);
       router.replace(`/training/portal/video-new?courseId=${created.courseId}`);
       setUploadProgress(0);
-      await Promise.all([tusUpload(file, created.uploadLink, setUploadProgress), stageAudio(created.courseId, file)]);
+      setAudioError(null);
+      // 音声を取り出せなくても、動画の送信は最後まで続ける(あとで文字起こしのファイルで続けられる)
+      const audio = stageAudio(created.courseId, file).then(
+        () => null,
+        (e: Error) => e.message || "動画から音声を取り出せませんでした。"
+      );
+      await tusUpload(file, created.uploadLink, setUploadProgress);
+      const audioProblem = await audio;
       setUploadProgress(null);
       await loadPipeline(created.courseId);
       await loadVideo(created.courseId);
+      if (audioProblem) {
+        setAudioError(audioProblem);
+        setMessage({
+          type: "info",
+          text: "動画の送信は終わりました。ただ、動画から音声を取り出せなかったので、文字起こしのファイルを選んで続けてください(下の「1. 動画をアップロードする」の欄)。",
+        });
+        return;
+      }
       setMessage({
         type: "success",
         text: "送信が終わりました。ここから先はAIが自動で進めるので、この画面を閉じても大丈夫です。終わったらメールでお知らせします。",
@@ -378,18 +397,49 @@ function VideoNewPageInner() {
   async function resumeUpload(videoFile: File) {
     if (!courseId) return;
     await run("upload", async () => {
-      const tasks: Promise<void>[] = [stageAudio(courseId, videoFile)];
+      setAudioError(null);
+      const audio = stageAudio(courseId, videoFile).then(
+        () => null,
+        (e: Error) => e.message || "動画から音声を取り出せませんでした。"
+      );
       if (job?.uploadLink && !video?.ready) {
         setUploadProgress(0);
-        tasks.push(tusUpload(videoFile, job.uploadLink, setUploadProgress));
+        await tusUpload(videoFile, job.uploadLink, setUploadProgress);
       }
-      await Promise.all(tasks);
+      const audioProblem = await audio;
       setUploadProgress(null);
       await loadPipeline(courseId);
       await loadVideo(courseId);
+      if (audioProblem) {
+        setAudioError(audioProblem);
+        setMessage({ type: "info", text: "動画の送信は終わりました。音声を取り出せなかったので、文字起こしのファイルを選んで続けてください。" });
+        return;
+      }
       setMessage({
         type: "success",
         text: "送信が終わりました。ここから先はAIが自動で進めるので、この画面を閉じても大丈夫です。",
+      });
+    });
+  }
+
+  /** 音声を取り出せなかったとき: 文字起こし(ファイルか貼り付け)を資料にして、AIの自動作業を始める */
+  async function continueWithTranscript(source: File | string) {
+    if (!courseId) return;
+    await run("transcript", async () => {
+      const text = (typeof source === "string" ? source : await readTranscriptFile(source)).trim();
+      if (text.length < 30) throw new Error("文字起こしが短すぎるか、空でした。ファイルの中身を確かめてください。");
+      const current = await loadCourse(courseId);
+      const rest = current.course.source_notes.replace(/## 動画の文字起こし[\s\S]*?(?=\n## |$)/, "").trim();
+      const merged = [rest, `## 動画の文字起こし\n\n${text}`].filter(Boolean).join("\n\n");
+      await api(`/api/training/authoring/courses/${courseId}`, { method: "PATCH", json: { sourceNotes: merged } });
+      await api(`/api/training/authoring/courses/${courseId}/pipeline/start`, { method: "POST", json: { mode: "resume" } });
+      setAudioError(null);
+      setPastedTranscript("");
+      await loadPipeline(courseId);
+      await loadCourse(courseId);
+      setMessage({
+        type: "success",
+        text: `文字起こし(${text.length.toLocaleString()}字)を入れて、AIの自動作業を始めました。この画面を閉じても大丈夫です。終わったらメールでお知らせします。`,
       });
     });
   }
@@ -687,10 +737,10 @@ function VideoNewPageInner() {
               )}
               {stageProgress && (
                 <div style={{ marginBottom: 12 }}>
-                  <Bar ratio={stageProgress.total ? stageProgress.done / stageProgress.total : 0} />
+                  <Bar ratio={stageProgress.total ? stageProgress.done / stageProgress.total : stageProgress.read ?? 0} />
                   <p className="text-muted" style={{ fontSize: 13, marginTop: 6 }}>
                     {stageProgress.total === 0
-                      ? "動画から音声を取り出しています…"
+                      ? `動画から音声を取り出しています… ${Math.round((stageProgress.read ?? 0) * 100)}%`
                       : `文字起こし用の音声を送信中 ${stageProgress.done} / ${stageProgress.total} 分`}
                   </p>
                 </div>
@@ -701,19 +751,68 @@ function VideoNewPageInner() {
             </>
           ) : courseId && staging ? (
             <>
-              <div className="alert alert-info" style={{ marginBottom: 12 }}>
-                送信が途中で止まっています。アップロードしたものと同じ動画ファイルを選ぶと、続きから送ります。
+              {audioError ? (
+                <div className="alert alert-error" style={{ marginBottom: 12 }}>
+                  動画の送信は終わりましたが、動画から音声を取り出せませんでした。
+                  <br />
+                  <span style={{ fontSize: 13 }}>{audioError}</span>
+                </div>
+              ) : (
+                <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                  送信が途中で止まっています。アップロードしたものと同じ動画ファイルを選ぶと、続きから送ります。
+                </div>
+              )}
+              <div style={{ border: "2px solid var(--color-gold)", borderRadius: 12, padding: 14, marginBottom: 14 }}>
+                <p style={{ fontWeight: 700, margin: "0 0 4px" }}>文字起こしのファイルで続ける</p>
+                <p className="text-muted" style={{ fontSize: 13, margin: "0 0 8px" }}>
+                  動画の文字起こし(Word の .docx・テキスト・Zoom の .vtt)があれば、ここで選ぶと、それをもとにAIがタイトルとテストを作ります。
+                </p>
+                <input
+                  type="file"
+                  aria-label="文字起こしのファイル"
+                  accept={TRANSCRIPT_ACCEPT}
+                  disabled={disabled}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) continueWithTranscript(f);
+                    e.target.value = "";
+                  }}
+                />
+                <details style={{ marginTop: 8 }}>
+                  <summary style={{ cursor: "pointer", fontSize: 13 }}>ファイルが無いときは、文字起こしを貼り付ける</summary>
+                  <textarea
+                    aria-label="文字起こしを貼り付ける"
+                    rows={5}
+                    value={pastedTranscript}
+                    onChange={(e) => setPastedTranscript(e.target.value)}
+                    style={{ marginTop: 6 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ marginTop: 6 }}
+                    disabled={disabled || !pastedTranscript.trim()}
+                    onClick={() => continueWithTranscript(pastedTranscript)}
+                  >
+                    {busy === "transcript" ? "始めています..." : "この文字起こしで続ける"}
+                  </button>
+                </details>
               </div>
-              <input
-                type="file"
-                accept="video/*"
-                disabled={disabled}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) resumeUpload(f);
-                  e.target.value = "";
-                }}
-              />
+              {!audioError && (
+                <>
+                  <p style={{ fontSize: 13, margin: "0 0 4px" }}>または、同じ動画ファイルを選び直す:</p>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={disabled}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) resumeUpload(f);
+                      e.target.value = "";
+                    }}
+                  />
+                </>
+              )}
             </>
           ) : courseId ? (
             <>
@@ -823,10 +922,21 @@ function VideoNewPageInner() {
                       {stageProgress && (
                         <p className="text-muted" style={{ fontSize: 13 }}>
                           {stageProgress.total === 0
-                            ? "動画から音声を取り出しています…"
+                            ? `動画から音声を取り出しています… ${Math.round((stageProgress.read ?? 0) * 100)}%`
                             : `音声を送信中 ${stageProgress.done} / ${stageProgress.total} 分(終わるまで画面を開いたままに)`}
                         </p>
                       )}
+                      <label style={{ marginTop: 10 }}>または、文字起こしのファイル(Word の .docx・テキスト・Zoom の .vtt)で続ける</label>
+                      <input
+                        type="file"
+                        accept={TRANSCRIPT_ACCEPT}
+                        disabled={disabled}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) continueWithTranscript(f);
+                          e.target.value = "";
+                        }}
+                      />
                     </div>
                   ) : null}
                   {notes.trim() && (
