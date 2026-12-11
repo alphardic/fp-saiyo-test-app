@@ -12,12 +12,20 @@ export async function GET(req: NextRequest) {
 
   const supabase = getSupabaseServerClient();
 
-  const { data: candidates, error: candidateError } = await supabase
+  const BASE_COLUMNS: string =
+    "id, name, email, invite_token, created_at, age, fp_experience, fp_license, fp_affiliation, invited_by, birthdate, hired_employee_id, strengths, strengths_requested_at";
+  const WITH_STOP_COLUMNS: string = BASE_COLUMNS + ", follow_up_stopped_at, follow_up_stopped_by";
+  // 「もう催促しない」の列(supabase/candidates_follow_up_stop_migration.sql)がまだ無いデータベースでも一覧が出るように、無ければ列を外して読み直す
+  let { data: candidates, error: candidateError } = (await supabase
     .from("candidates")
-    .select(
-      "id, name, email, invite_token, created_at, age, fp_experience, fp_license, fp_affiliation, invited_by, birthdate, hired_employee_id, strengths, strengths_requested_at"
-    )
-    .order("created_at", { ascending: false });
+    .select(WITH_STOP_COLUMNS)
+    .order("created_at", { ascending: false })) as { data: { id: string }[] | null; error: { message: string } | null };
+  if (candidateError && /follow_up_stopped/.test(candidateError.message)) {
+    ({ data: candidates, error: candidateError } = (await supabase
+      .from("candidates")
+      .select(BASE_COLUMNS)
+      .order("created_at", { ascending: false })) as { data: { id: string }[] | null; error: { message: string } | null });
+  }
 
   const { data: sessions, error: sessionError } = await supabase
     .from("exam_sessions")

@@ -36,6 +36,8 @@ interface CandidateRow {
   hired_employee_id: string | null;
   strengths: string[] | null;
   strengths_requested_at: string | null;
+  follow_up_stopped_at?: string | null;
+  follow_up_stopped_by?: string | null;
 }
 
 interface LogicCandidateRow {
@@ -232,6 +234,8 @@ export default function AdminDashboardPage() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [showFollow, setShowFollow] = useState(false);
+  const [showStopped, setShowStopped] = useState(false);
+  const [followSavingId, setFollowSavingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
 
@@ -445,7 +449,7 @@ export default function AdminDashboardPage() {
   }
 
   // 招待から FOLLOW_UP_AFTER_DAYS 日たってもテストが終わっていない候補者(採用済みの人は除く)
-  const followUps = candidates
+  const followUpAll = candidates
     .filter((c) => !c.hired_employee_id)
     .map((c) => {
       const mainStatus = sessionFor(c.id)?.status ?? "not_started";
@@ -463,6 +467,32 @@ export default function AdminDashboardPage() {
     })
     .filter((f) => (f.mainPending || f.logicPending) && f.days >= FOLLOW_UP_AFTER_DAYS)
     .sort((a, b) => a.days - b.days);
+  // 「もう催促しない」にした人は、催促の一覧から外す
+  const followUps = followUpAll.filter((f) => !f.candidate.follow_up_stopped_at);
+  const followUpStopped = followUpAll.filter((f) => f.candidate.follow_up_stopped_at);
+
+  async function setFollowUpStop(c: CandidateRow, stop: boolean) {
+    const token = await getAccessToken();
+    if (!token) return;
+    setFollowSavingId(c.id);
+    const res = await fetch(`/api/admin/candidates/${c.id}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ stop }),
+    });
+    setFollowSavingId(null);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      alert(body.error || "保存に失敗しました。");
+      return;
+    }
+    const body = await res.json();
+    setCandidates((prev) =>
+      prev.map((x) =>
+        x.id === c.id ? { ...x, follow_up_stopped_at: body.followUpStoppedAt, follow_up_stopped_by: body.followUpStoppedBy } : x
+      )
+    );
+  }
 
   function buildFollowUpText(f: (typeof followUps)[number]): string {
     const lines = [
@@ -836,22 +866,30 @@ export default function AdminDashboardPage() {
         </EditSheet>
       )}
 
-      {followUps.length > 0 && (
+      {followUpAll.length > 0 && (
         <div className="section" style={{ marginBottom: 16 }}>
           <div className="card" style={{ padding: 0 }}>
             <button type="button" className="follow-bar" aria-expanded={showFollow} onClick={() => setShowFollow((v) => !v)}>
-              <span className="pill pill-wait">フォローが必要</span>
+              <span className={"pill " + (followUps.length > 0 ? "pill-wait" : "pill-none")}>フォローが必要</span>
               <span>
-                招待から{FOLLOW_UP_AFTER_DAYS}日たってもテストが終わっていない候補者が <b>{followUps.length}人</b> います
+                {followUps.length > 0 ? (
+                  <>
+                    招待から{FOLLOW_UP_AFTER_DAYS}日たってもテストが終わっていない候補者が <b>{followUps.length}人</b> います
+                  </>
+                ) : (
+                  <>催促が必要な候補者はいません</>
+                )}
+                {followUpStopped.length > 0 && <span className="text-muted">(もう催促しない人 {followUpStopped.length}人)</span>}
               </span>
               <span className="follow-toggle">{showFollow ? "閉じる ▴" : "見る ▾"}</span>
             </button>
             {showFollow && (
             <>
             <p className="text-muted" style={{ fontSize: 13, margin: 0, padding: "0 20px 8px" }}>
-              「催促文をコピー」で、受験リンクと期限の入った文面をコピーできます。LINEやメールに貼り付けて送ってください。30日以上たった方は、辞退かどうかの確認か、候補者の削除をご検討ください。
+              「催促文をコピー」で、受験リンクと期限の入った文面をコピーできます。LINEやメールに貼り付けて送ってください。辞退した人など、もう催促しない人は「もう催促しない」にチェックを付けると、この一覧に出なくなります。
             </p>
-            <div className="table-wrap">
+            {followUps.length > 0 && (
+            <div className="table-wrap follow-table">
               <table className="table">
                 <thead>
                   <tr>
@@ -860,11 +898,12 @@ export default function AdminDashboardPage() {
                     <th>招待から</th>
                     <th>終わっていないテスト</th>
                     <th></th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {followUps.map((f) => (
-                    <tr key={f.candidate.id}>
+                    <tr key={f.candidate.id} className="follow-row">
                       <td style={{ fontWeight: 500 }}>{f.candidate.name}</td>
                       <td className="text-muted">{f.candidate.invited_by ?? "記録なし"}</td>
                       <td
@@ -888,11 +927,53 @@ export default function AdminDashboardPage() {
                           {copiedFollowUpId === f.candidate.id ? "コピーしました" : "催促文をコピー"}
                         </button>
                       </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <label className="follow-stop">
+                          <input
+                            type="checkbox"
+                            checked={false}
+                            disabled={followSavingId === f.candidate.id}
+                            onChange={() => setFollowUpStop(f.candidate, true)}
+                          />
+                          もう催促しない
+                        </label>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            )}
+            {followUpStopped.length > 0 && (
+              <div className="follow-stopped">
+                <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showStopped} onClick={() => setShowStopped((v) => !v)}>
+                  もう催促しない人({followUpStopped.length}人){showStopped ? " ▴" : " ▾"}
+                </button>
+                {showStopped && (
+                  <ul>
+                    {followUpStopped.map((f) => (
+                      <li key={f.candidate.id}>
+                        <span>
+                          <b>{f.candidate.name}</b>
+                          <small className="text-muted">
+                            {f.candidate.follow_up_stopped_at && new Date(f.candidate.follow_up_stopped_at).toLocaleDateString("ja-JP")}
+                            {f.candidate.follow_up_stopped_by ? ` ${f.candidate.follow_up_stopped_by} が設定` : ""}
+                          </small>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={followSavingId === f.candidate.id}
+                          onClick={() => setFollowUpStop(f.candidate, false)}
+                        >
+                          催促の一覧に戻す
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             </>
             )}
           </div>
