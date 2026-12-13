@@ -38,6 +38,9 @@ interface CandidateRow {
   strengths_requested_at: string | null;
   follow_up_stopped_at?: string | null;
   follow_up_stopped_by?: string | null;
+  selection_result?: "rejected" | "declined" | null;
+  selection_result_at?: string | null;
+  selection_result_by?: string | null;
 }
 
 interface LogicCandidateRow {
@@ -128,14 +131,26 @@ function Segmented({ id, value, options, onChange }: { id: string; value: string
   );
 }
 
-type StatusFilter = "all" | "not_started" | "in_progress" | "submitted" | "graded";
+/** 選考の段階(2026-12-12 田中さん 13C)。入社した人は社員管理に出し、候補者一覧には出さない(14B) */
+type Stage = "active" | "testing" | "deciding" | "closed";
+const STAGE_TABS: { key: Stage; label: string }[] = [
+  { key: "active", label: "いま対応する人" },
+  { key: "testing", label: "選考中" },
+  { key: "deciding", label: "判断待ち" },
+  { key: "closed", label: "見送り" },
+];
+
+/** 「選考中」のタブの中で、金融リテラシーテストの状態でさらに絞り込む */
+type StatusFilter = "all" | "not_started" | "in_progress" | "submitted";
 const STATUS_FILTERS: { key: StatusFilter; label: string; color?: string }[] = [
-  { key: "all", label: "すべて" },
+  { key: "all", label: "選考中すべて" },
   { key: "not_started", label: "未受験", color: "#9aa3b2" },
   { key: "in_progress", label: "受験中", color: "#d9a400" },
   { key: "submitted", label: "採点待ち", color: "#e07a2a" },
-  { key: "graded", label: "採点済", color: "#23935a" },
 ];
+
+/** 一覧の「結果」欄で選ぶもの(15A) */
+const RESULT_LABEL: Record<string, string> = { "": "未決定", rejected: "不採用", declined: "辞退", hired: "入社" };
 
 function StrengthSelects({
   values,
@@ -237,6 +252,8 @@ export default function AdminDashboardPage() {
   const [showStopped, setShowStopped] = useState(false);
   const [followSavingId, setFollowSavingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [stageTab, setStageTab] = useState<Stage>("active");
+  const [resultSavingId, setResultSavingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -403,9 +420,53 @@ export default function AdminDashboardPage() {
     setShowInviteList(false);
   }
 
+  /**
+   * 候補者の選考の段階。
+   * 見送り: 不採用・辞退を記録した人と、「もう催促しない」にした人(連絡なし)
+   * 判断待ち: 金融リテラシーが採点済で、ロジカルも終わっている(または発行していない)のに、結果を決めていない人
+   * 選考中: それ以外(テストを依頼した・受験中・採点待ち)
+   */
+  function stageOf(c: CandidateRow): Exclude<Stage, "active"> {
+    if (c.selection_result || c.follow_up_stopped_at) return "closed";
+    const main = sessionFor(c.id)?.status ?? "not_started";
+    const lc = logicCandidateFor(c.id);
+    const logic = !lc ? "not_issued" : logicSessionFor(lc.id)?.status ?? "not_started";
+    if (main === "graded" && (logic === "completed" || logic === "not_issued")) return "deciding";
+    return "testing";
+  }
+  const inList = candidates.filter((c) => !c.hired_employee_id);
+  const hiredCount = candidates.length - inList.length;
+  const stageCount = (k: Stage) =>
+    k === "active" ? inList.filter((c) => stageOf(c) !== "closed").length : inList.filter((c) => stageOf(c) === k).length;
+
+  async function setResult(c: CandidateRow, value: string) {
+    if (value === "hired") {
+      await hireCandidate(c, true);
+      return;
+    }
+    const token = await getAccessToken();
+    if (!token) return;
+    setResultSavingId(c.id);
+    const res = await fetch(`/api/admin/candidates/${c.id}/result`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ result: value || null }),
+    });
+    setResultSavingId(null);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      alert(body.error || "保存に失敗しました。");
+      return;
+    }
+    const row = await res.json();
+    setCandidates((prev) => prev.map((x) => (x.id === c.id ? { ...x, ...row } : x)));
+  }
+
   const q = query.trim().toLowerCase();
-  const visibleCandidates = candidates.filter((c) => {
-    if (statusFilter !== "all" && (sessionFor(c.id)?.status ?? "not_started") !== statusFilter) return false;
+  const visibleCandidates = inList.filter((c) => {
+    const st = stageOf(c);
+    if (stageTab === "active" ? st === "closed" : st !== stageTab) return false;
+    if (stageTab === "testing" && statusFilter !== "all" && (sessionFor(c.id)?.status ?? "not_started") !== statusFilter) return false;
     if (q && !c.name.toLowerCase().includes(q) && !c.email.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -450,7 +511,7 @@ export default function AdminDashboardPage() {
 
   // 招待から FOLLOW_UP_AFTER_DAYS 日たってもテストが終わっていない候補者(採用済みの人は除く)
   const followUpAll = candidates
-    .filter((c) => !c.hired_employee_id)
+    .filter((c) => !c.hired_employee_id && !c.selection_result)
     .map((c) => {
       const mainStatus = sessionFor(c.id)?.status ?? "not_started";
       const lc = logicCandidateFor(c.id);
@@ -626,7 +687,7 @@ export default function AdminDashboardPage() {
     await load();
   }
 
-  async function hireCandidate(c: CandidateRow) {
+  async function hireCandidate(c: CandidateRow, fromList = false) {
     if (!confirm(`${c.name} さんを社員として登録します。よろしいですか？`)) return;
     setHireError(null);
     const token = await getAccessToken();
@@ -640,6 +701,7 @@ export default function AdminDashboardPage() {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       setHireError(body.error || "入社処理に失敗しました。");
+      if (fromList) alert(body.error || "入社処理に失敗しました。");
       return;
     }
     await load();
@@ -790,24 +852,6 @@ export default function AdminDashboardPage() {
             ＋ 候補者を招待
           </button>
         </div>
-      </div>
-
-      <div className="kpis" role="group" aria-label="受験の状態で絞り込む">
-        {STATUS_FILTERS.map((f) => (
-          <button
-            key={f.key}
-            type="button"
-            className={"kpi" + (statusFilter === f.key ? " active" : "")}
-            aria-pressed={statusFilter === f.key}
-            onClick={() => setStatusFilter(f.key)}
-          >
-            <small>
-              {f.color && <i style={{ background: f.color }} />}
-              {f.label}
-            </small>
-            <b>{f.key === "all" ? candidates.length : candidates.filter((c) => (sessionFor(c.id)?.status ?? "not_started") === f.key).length}</b>
-          </button>
-        ))}
       </div>
 
       {showAdd && (
@@ -982,6 +1026,49 @@ export default function AdminDashboardPage() {
 
       <div className="section" style={{ marginBottom: 0 }}>
         <div className="list-card">
+          <div className="stage-tabs" role="tablist" aria-label="選考の段階">
+            {STAGE_TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={stageTab === t.key}
+                className={"stage-tab" + (stageTab === t.key ? " active" : "")}
+                onClick={() => {
+                  setStageTab(t.key);
+                  setStatusFilter("all");
+                }}
+              >
+                {t.label}
+                <em>{stageCount(t.key)}</em>
+              </button>
+            ))}
+          </div>
+          {stageTab === "testing" && (
+            <div className="kpis kpis-inline" role="group" aria-label="受験の状態で絞り込む">
+              {STATUS_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  className={"kpi" + (statusFilter === f.key ? " active" : "")}
+                  aria-pressed={statusFilter === f.key}
+                  onClick={() => setStatusFilter(f.key)}
+                >
+                  <small>
+                    {f.color && <i style={{ background: f.color }} />}
+                    {f.label}
+                  </small>
+                  <b>
+                    {
+                      inList.filter(
+                        (c) => stageOf(c) === "testing" && (f.key === "all" || (sessionFor(c.id)?.status ?? "not_started") === f.key)
+                      ).length
+                    }
+                  </b>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="list-tools">
             <input
               type="search"
@@ -1063,14 +1150,19 @@ export default function AdminDashboardPage() {
                   <th style={{ padding: "8px 12px" }}>属性</th>
                   <th style={{ padding: "8px 12px" }}>金融リテラシー</th>
                   <th style={{ padding: "8px 12px" }}>ロジカル</th>
+                  <th style={{ padding: "8px 12px" }}>結果</th>
                   <th style={{ padding: "8px 12px" }}></th>
                 </tr>
               </thead>
               <tbody>
                 {visibleCandidates.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="table-empty">
-                      {candidates.length === 0 ? "まだ候補者がいません。右上の「＋ 候補者を招待」から招待してください。" : "条件に合う候補者がいません。"}
+                    <td colSpan={7} className="table-empty">
+                      {candidates.length === 0
+                        ? "まだ候補者がいません。右上の「＋ 候補者を招待」から招待してください。"
+                        : stageTab === "active"
+                          ? "いま対応する候補者はいません。"
+                          : "この中に候補者はいません。"}
                     </td>
                   </tr>
                 )}
@@ -1120,6 +1212,26 @@ export default function AdminDashboardPage() {
                           {lc?.mbti && (
                             <span className="text-muted cand-list-extra" style={{ fontSize: 11, marginLeft: 6 }}>
                               {formatMbti(lc.mbti)}
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>
+                          <select
+                            className="result-select"
+                            aria-label={`${c.name}さんの結果`}
+                            value={c.selection_result ?? ""}
+                            disabled={resultSavingId === c.id || hiringId === c.id}
+                            onChange={(e) => setResult(c, e.target.value)}
+                          >
+                            {["", "rejected", "declined", "hired"].map((v) => (
+                              <option key={v} value={v}>
+                                {RESULT_LABEL[v]}
+                              </option>
+                            ))}
+                          </select>
+                          {!c.selection_result && c.follow_up_stopped_at && (
+                            <span className="pill pill-off" style={{ marginLeft: 6 }}>
+                              連絡なし
                             </span>
                           )}
                         </td>
@@ -1204,7 +1316,7 @@ export default function AdminDashboardPage() {
                       </tr>
                       {expandedId === c.id && (
                         <tr key={c.id + "-detail"} className="cand-detail">
-                          <td colSpan={6} className="cand-detail-cell" style={{ background: "#f8fafc", padding: "16px 24px" }}>
+                          <td colSpan={7} className="cand-detail-cell" style={{ background: "#f8fafc", padding: "16px 24px" }}>
                             <div
                               style={{
                                 display: "flex",
@@ -1440,11 +1552,13 @@ export default function AdminDashboardPage() {
                 })}
               </tbody>
             </table>
-            {candidates.length === 0 && (
-              <div className="table-empty">まだ候補者が登録されていません。</div>
-            )}
           </div>
         </div>
+        {hiredCount > 0 && (
+          <p className="text-muted" style={{ fontSize: 13, margin: "10px 2px 0" }}>
+            入社した人({hiredCount}人)は社員管理にいます。<a href="/admin/employees">社員一覧を開く</a>
+          </p>
+        )}
       </div>
       {editingId && (() => {
         const target = candidates.find((x) => x.id === editingId);

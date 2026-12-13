@@ -14,13 +14,14 @@ export async function GET(req: NextRequest) {
 
   const BASE_COLUMNS: string =
     "id, name, email, invite_token, created_at, age, fp_experience, fp_license, fp_affiliation, invited_by, birthdate, hired_employee_id, strengths, strengths_requested_at";
-  const WITH_STOP_COLUMNS: string = BASE_COLUMNS + ", follow_up_stopped_at, follow_up_stopped_by";
-  // 「もう催促しない」の列(supabase/candidates_follow_up_stop_migration.sql)がまだ無いデータベースでも一覧が出るように、無ければ列を外して読み直す
+  const WITH_STOP_COLUMNS: string =
+    BASE_COLUMNS + ", follow_up_stopped_at, follow_up_stopped_by, selection_result, selection_result_at, selection_result_by";
+  // 「もう催促しない」「選考結果」の列(supabase/candidates_follow_up_stop_migration.sql・candidates_selection_result_migration.sql)がまだ無いデータベースでも一覧が出るように、無ければ列を外して読み直す
   let { data: candidates, error: candidateError } = (await supabase
     .from("candidates")
     .select(WITH_STOP_COLUMNS)
     .order("created_at", { ascending: false })) as { data: { id: string }[] | null; error: { message: string } | null };
-  if (candidateError && /follow_up_stopped/.test(candidateError.message)) {
+  if (candidateError && /follow_up_stopped|selection_result/.test(candidateError.message)) {
     ({ data: candidates, error: candidateError } = (await supabase
       .from("candidates")
       .select(BASE_COLUMNS)
