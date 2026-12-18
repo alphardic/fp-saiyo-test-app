@@ -4,6 +4,7 @@
  * - PDF は pdf.js(public/vendor に同梱)でページごとに画像と文字を取り出す
  * - 読み上げ音声(MP3)は 48kHz に変換してつなげ、スライドごとに少し間をあける
  * - WebCodecs で H.264 + AAC の MP4 にする。使えないブラウザでは VP9/VP8 + Opus の WebM にする
+ *   (始める前に1コマだけ試しに書き出し、失敗する形はとばす。絵は PC のメモリ上の I420 で渡す)
  * - スライドは動かない絵なので、1秒に4コマで十分(ファイルも小さくなる)
  * メモリを食わないよう、スライド1枚ずつ「音声を作る → 絵と音を足す」を繰り返す。
  */
@@ -149,21 +150,142 @@ const TAIL_SEC = 0.8;
 /** 原稿が空のスライドを見せる長さ(秒) */
 const SILENT_SEC = 3;
 
-type Format = { kind: "mp4"; video: string; audio: "aac" } | { kind: "webm"; video: string; audio: "opus" };
+type Format = {
+  kind: "mp4" | "webm";
+  video: string;
+  audio: "aac" | "opus";
+  /** 「no-preference」はPCに任せる(グラフィックの部品を使うことが多い)。「prefer-software」はブラウザ自身で書き出す */
+  hw: HardwareAcceleration;
+};
+
+const videoConfig = (f: Format): VideoEncoderConfig => ({
+  codec: f.video,
+  width: WIDTH,
+  height: HEIGHT,
+  bitrate: 1_500_000,
+  framerate: FPS,
+  hardwareAcceleration: f.hw,
+  ...(f.kind === "mp4" ? { avc: { format: "avc" as const } } : {}),
+});
+const audioConfig = (f: Format): AudioEncoderConfig => ({
+  codec: f.audio === "aac" ? "mp4a.40.2" : "opus",
+  sampleRate: SAMPLE_RATE,
+  numberOfChannels: 1,
+  bitrate: 96000,
+});
+
+/**
+ * 絵を I420(動画の書き出しがそのまま受け取れる形)のデータにする。
+ * canvas をそのまま VideoFrame にすると、Windows の Chrome ではグラフィックの部品(GPU)上の絵になり、
+ * 書き出しの部品が受け取れずに「Encoding error. (Unexpected frame format.)」で止まることがある。
+ * PC のメモリ上の I420 にしておけば、どの書き出し方でも受け取れる。スライドは動かないので1枚に1回で済む。
+ */
+export function rgbaToI420(rgba: Uint8ClampedArray | Uint8Array, width: number, height: number): Uint8Array {
+  const cw = width >> 1;
+  const ch = height >> 1;
+  const out = new Uint8Array(width * height + cw * ch * 2);
+  const uOff = width * height;
+  const vOff = uOff + cw * ch;
+  // BT.709・限定範囲(HD 動画の標準)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      out[y * width + x] = Math.round(16 + 0.1826 * rgba[i] + 0.6142 * rgba[i + 1] + 0.062 * rgba[i + 2]);
+    }
+  }
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const i = ((y * 2 + dy) * width + x * 2 + dx) * 4;
+        r += rgba[i];
+        g += rgba[i + 1];
+        b += rgba[i + 2];
+      }
+      r /= 4;
+      g /= 4;
+      b /= 4;
+      out[uOff + y * cw + x] = Math.round(128 - 0.1006 * r - 0.3386 * g + 0.4392 * b);
+      out[vOff + y * cw + x] = Math.round(128 + 0.4392 * r - 0.3989 * g - 0.0403 * b);
+    }
+  }
+  return out;
+}
+
+const I420_COLOR: VideoColorSpaceInit = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false };
+
+function i420Frame(data: Uint8Array, timestamp: number): VideoFrame {
+  return new VideoFrame(data, {
+    format: "I420",
+    codedWidth: WIDTH,
+    codedHeight: HEIGHT,
+    timestamp,
+    duration: Math.round(1e6 / FPS),
+    colorSpace: I420_COLOR,
+  });
+}
+
+/** 白い絵1コマと短い無音で、本当に書き出せるかを試す(PC によっては「使える」と答えても失敗するため) */
+async function tryFormat(f: Format): Promise<boolean> {
+  let failed = false;
+  let videoOut = 0;
+  let audioOut = 0;
+  let ve: VideoEncoder | null = null;
+  let ae: AudioEncoder | null = null;
+  try {
+    ve = new VideoEncoder({ output: () => videoOut++, error: () => (failed = true) });
+    ve.configure(videoConfig(f));
+    const white = new Uint8Array(WIDTH * HEIGHT * 1.5);
+    white.fill(235, 0, WIDTH * HEIGHT);
+    white.fill(128, WIDTH * HEIGHT);
+    const vf = i420Frame(white, 0);
+    ve.encode(vf, { keyFrame: true });
+    vf.close();
+    ae = new AudioEncoder({ output: () => audioOut++, error: () => (failed = true) });
+    ae.configure(audioConfig(f));
+    for (let k = 0; k < 3; k++) {
+      const ad = new AudioData({
+        format: "f32-planar",
+        sampleRate: SAMPLE_RATE,
+        numberOfFrames: 4800,
+        numberOfChannels: 1,
+        timestamp: k * 100_000,
+        data: new Float32Array(4800),
+      });
+      ae.encode(ad);
+      ad.close();
+    }
+    await ve.flush();
+    await ae.flush();
+    return !failed && videoOut > 0 && audioOut > 0;
+  } catch {
+    return false;
+  } finally {
+    for (const e of [ve, ae]) {
+      try {
+        if (e && e.state !== "closed") e.close();
+      } catch {
+        /* 閉じられなくても続ける */
+      }
+    }
+  }
+}
 
 async function pickFormat(): Promise<Format> {
-  const v = (codec: string) =>
-    VideoEncoder.isConfigSupported({ codec, width: WIDTH, height: HEIGHT, bitrate: 1_500_000, framerate: FPS })
-      .then((r) => !!r.supported)
-      .catch(() => false);
-  const a = (codec: string) =>
-    AudioEncoder.isConfigSupported({ codec, sampleRate: SAMPLE_RATE, numberOfChannels: 1, bitrate: 96000 })
-      .then((r) => !!r.supported)
-      .catch(() => false);
-  if ((await v("avc1.640028")) && (await a("mp4a.40.2"))) return { kind: "mp4", video: "avc1.640028", audio: "aac" };
-  if (await a("opus")) {
-    if (await v("vp09.00.40.08")) return { kind: "webm", video: "vp09.00.40.08", audio: "opus" };
-    if (await v("vp8")) return { kind: "webm", video: "vp8", audio: "opus" };
+  const candidates: Format[] = [
+    { kind: "mp4", video: "avc1.640028", audio: "aac", hw: "no-preference" },
+    { kind: "mp4", video: "avc1.640028", audio: "aac", hw: "prefer-software" },
+    { kind: "webm", video: "vp09.00.40.08", audio: "opus", hw: "no-preference" },
+    { kind: "webm", video: "vp09.00.40.08", audio: "opus", hw: "prefer-software" },
+    { kind: "webm", video: "vp8", audio: "opus", hw: "prefer-software" },
+  ];
+  for (const f of candidates) {
+    const supported =
+      (await VideoEncoder.isConfigSupported(videoConfig(f)).then((r) => !!r.supported).catch(() => false)) &&
+      (await AudioEncoder.isConfigSupported(audioConfig(f)).then((r) => !!r.supported).catch(() => false));
+    if (supported && (await tryFormat(f))) return f;
   }
   throw new Error("このブラウザでは動画を組み立てられません。PC の Google Chrome で開いてください。");
 }
@@ -306,30 +428,30 @@ export async function renderSlideVideo(params: {
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
     error: (e) => (failure = e),
   });
-  videoEncoder.configure({
-    codec: format.video,
-    width: WIDTH,
-    height: HEIGHT,
-    bitrate: 1_500_000,
-    framerate: FPS,
-    ...(format.kind === "mp4" ? { avc: { format: "avc" as const } } : {}),
-  });
+  videoEncoder.configure(videoConfig(format));
   const audioEncoder = new AudioEncoder({
     output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
     error: (e) => (failure = e),
   });
-  audioEncoder.configure({ codec: format.kind === "mp4" ? "mp4a.40.2" : "opus", sampleRate: SAMPLE_RATE, numberOfChannels: 1, bitrate: 96000 });
+  audioEncoder.configure(audioConfig(format));
 
   const frame = document.createElement("canvas");
   frame.width = WIDTH;
   frame.height = HEIGHT;
-  const ctx = frame.getContext("2d")!;
+  // 絵のデータを読み出すので、PC のメモリ上に置く
+  const ctx = frame.getContext("2d", { willReadFrequently: true })!;
 
+  const fail = (e: unknown) =>
+    new Error(
+      `動画の書き出しの途中で止まりました(${(e as Error)?.message || String(e)})。` +
+        "ページを読み込み直して、もう一度「動画を作る」を押してください。続くときは、この表示の写真を送ってください。",
+    );
   const waitQueues = async () => {
     while (videoEncoder.encodeQueueSize > 6 || audioEncoder.encodeQueueSize > 20) {
+      if (failure) break;
       await new Promise((r) => setTimeout(r, 5));
     }
-    if (failure) throw failure;
+    if (failure) throw fail(failure);
   };
 
   let samplesDone = 0; // 音の通し番号(48kHz)
@@ -351,11 +473,12 @@ export async function renderSlideVideo(params: {
     const w = page.width * scale;
     const h = page.height * scale;
     ctx.drawImage(page, (WIDTH - w) / 2, (HEIGHT - h) / 2, w, h);
+    const yuv = rgbaToI420(ctx.getImageData(0, 0, WIDTH, HEIGHT).data, WIDTH, HEIGHT);
 
     const endSample = samplesDone + audio.length;
     const endFrame = Math.round((endSample / SAMPLE_RATE) * FPS);
     for (; framesDone < endFrame; framesDone++) {
-      const vf = new VideoFrame(frame, { timestamp: Math.round((framesDone * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+      const vf = i420Frame(yuv, Math.round((framesDone * 1e6) / FPS));
       // スライドの切り替わりと、2秒ごとにキーフレーム(先送りしたときにすぐ映るように)
       videoEncoder.encode(vf, { keyFrame: framesDone % (FPS * 2) === 0 || framesDone === Math.round((samplesDone / SAMPLE_RATE) * FPS) });
       vf.close();
@@ -381,9 +504,13 @@ export async function renderSlideVideo(params: {
   }
 
   params.onProgress({ slide: params.slides.length, total: params.slides.length, stage: "finish" });
-  await videoEncoder.flush();
-  await audioEncoder.flush();
-  if (failure) throw failure;
+  try {
+    await videoEncoder.flush();
+    await audioEncoder.flush();
+  } catch (e) {
+    throw fail(failure ?? e);
+  }
+  if (failure) throw fail(failure);
   muxer.finalize();
   const buffer = (muxer.target as Mp4Target | WebmTarget).buffer;
   return {
