@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { portalHeaders, PORTAL_LOGIN_PATH } from "@/lib/trainingPortalClient";
-import { canvasToPngBase64, drawThumbnail, type ThumbnailCopy } from "@/lib/trainingThumbnail";
+import { canvasToPngBase64, type ThumbnailCopy } from "@/lib/thumbnailTemplates";
+import ThumbnailDesigner from "@/components/ThumbnailDesigner";
 import { chunkCount, chunkToWavBase64, decodeAudio } from "@/lib/videoAudio";
 import { tusUpload } from "@/lib/tusUpload";
 import { TRANSCRIPT_ACCEPT, readTranscriptFile } from "@/lib/transcriptFile";
@@ -157,7 +158,7 @@ function VideoNewPageInner() {
   const [description, setDescription] = useState("");
   const [targetAudience, setTargetAudience] = useState("");
   // 4. サムネイル
-  const [thumb, setThumb] = useState<ThumbnailCopy>({ headline: "", subline: "", keywords: ["", "", ""] });
+  const [thumb, setThumb] = useState<ThumbnailCopy>({ headline: "", subline: "", keywords: ["", "", ""], badge: "社内研修" });
   const [thumbSaved, setThumbSaved] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const serverText = useRef({ title: "", description: "", targetAudience: "" });
@@ -281,13 +282,9 @@ function VideoNewPageInner() {
   useEffect(() => {
     if (job?.thumbnailCopy && !thumb.headline) {
       const keywords = [...(job.thumbnailCopy.keywords ?? []), "", "", ""].slice(0, 3);
-      setThumb({ headline: job.thumbnailCopy.headline, subline: job.thumbnailCopy.subline, keywords });
+      setThumb((prev) => ({ ...prev, headline: job.thumbnailCopy!.headline, subline: job.thumbnailCopy!.subline, keywords }));
     }
   }, [job?.thumbnailCopy, thumb.headline]);
-
-  useEffect(() => {
-    if (canvasRef.current) drawThumbnail(canvasRef.current, thumb);
-  }, [thumb]);
 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
@@ -553,7 +550,7 @@ function VideoNewPageInner() {
       setDescription(pkg.description);
       setTargetAudience(pkg.targetAudience);
       const keywords = [...(pkg.thumbnail.keywords ?? []), "", "", ""].slice(0, 3);
-      setThumb({ headline: pkg.thumbnail.headline, subline: pkg.thumbnail.subline, keywords });
+      setThumb((prev) => ({ ...prev, headline: pkg.thumbnail.headline, subline: pkg.thumbnail.subline, keywords }));
       setThumbSaved(false);
       await loadCourse(courseId);
       setMessage({ type: "success", text: "AIがタイトル・説明文・サムネイルの文言を作り直し、Vimeo にも反映しました。" });
@@ -1191,57 +1188,16 @@ function VideoNewPageInner() {
           <div className="section" id="step-4">
             <StepTitle n={4} title="サムネイルを設定する" done={thumbSaved || !!video?.customThumbnail} />
             <div className="card">
-              <p className="text-muted" style={{ fontSize: 13, marginTop: 0 }}>
-                文言はAIが入れておきます。直すとその場で画像が変わります。よければ下のボタンを押すだけです。
-              </p>
-              <canvas
-                ref={canvasRef}
-                style={{ width: "100%", maxWidth: 640, aspectRatio: "16 / 9", borderRadius: 8, display: "block", marginBottom: 12 }}
+              <ThumbnailDesigner
+                copy={thumb}
+                onCopyChange={(c) => {
+                  setThumb(c);
+                  setThumbSaved(false);
+                }}
+                canvasRef={canvasRef}
+                seed={courseId ?? ""}
+                disabled={disabled}
               />
-              <div className="field">
-                <label>見出し(16字以内がおすすめ)</label>
-                <input
-                  type="text"
-                  value={thumb.headline}
-                  onChange={(e) => {
-                    setThumb({ ...thumb, headline: e.target.value });
-                    setThumbSaved(false);
-                  }}
-                  disabled={disabled}
-                />
-              </div>
-              <div className="field">
-                <label>補足</label>
-                <input
-                  type="text"
-                  value={thumb.subline}
-                  onChange={(e) => {
-                    setThumb({ ...thumb, subline: e.target.value });
-                    setThumbSaved(false);
-                  }}
-                  disabled={disabled}
-                />
-              </div>
-              <div className="field">
-                <label>キーワード(3つまで)</label>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {thumb.keywords.map((k, i) => (
-                    <input
-                      key={i}
-                      type="text"
-                      value={k}
-                      style={{ flex: "1 1 120px" }}
-                      onChange={(e) => {
-                        const keywords = [...thumb.keywords];
-                        keywords[i] = e.target.value;
-                        setThumb({ ...thumb, keywords });
-                        setThumbSaved(false);
-                      }}
-                      disabled={disabled}
-                    />
-                  ))}
-                </div>
-              </div>
               <button className="btn btn-primary btn-sm" onClick={saveThumbnail} disabled={disabled || !thumb.headline.trim()}>
                 {busy === "thumb" ? "設定中..." : thumbSaved ? "設定済み(もう一度設定する)" : "このサムネイルを Vimeo に設定"}
               </button>
